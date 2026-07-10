@@ -3,6 +3,9 @@ name: Upload Python Package
 on:
   release:
     types: [published]
+  # Manual fallback: releases created by the Auto Release workflow use
+  # GITHUB_TOKEN, whose events do not trigger this workflow
+  workflow_dispatch:
 
 jobs:
   pypi-publish:

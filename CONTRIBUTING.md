@@ -57,8 +57,15 @@ Semantic versioning: MAJOR.MINOR.PATCH.
 2. Update `CHANGELOG.md`.
 3. Ensure tests pass: `python -m pytest tests/`.
 4. Merge to `main`. The Auto Release workflow tags the commit and
-   publishes a GitHub Release, which triggers the PyPI publish.
-5. Verify: check the GitHub release page and PyPI, then
+   creates a GitHub Release with generated notes when the version's
+   tag does not exist yet.
+5. Publish to PyPI. Releases created by the Auto Release workflow do
+   not trigger the publish workflow automatically (GitHub does not
+   chain workflows off GITHUB_TOKEN events), so either run the
+   "Upload Python Package" workflow manually from the Actions tab, or
+   create the release yourself (`gh release create vX.Y.Z`), which
+   does trigger it. Approve the `pypi` environment gate when prompted.
+6. Verify: check the GitHub release page and PyPI, then
    `pip install falliant==X.Y.Z` in a fresh venv and play a game.
 
 Workflow-file and documentation-only changes do not need version bumps.
