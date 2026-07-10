@@ -2,7 +2,7 @@
 
 A terminal block stacking game with a genuine arcade soul. Two complete rule sets: faithful NES-style Classic and guideline-style Modern. Pure Python standard library, zero dependencies.
 
-![Falliant Screenshot](falliant/images/screenshot.png)
+![Falliant Demo](docs/demo.gif)
 
 ## Quick Start
 

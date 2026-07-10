@@ -2,7 +2,7 @@
 
 A terminal block stacking game with a genuine arcade soul. Two complete rule sets, pure Python standard library, zero dependencies.
 
-![Falliant Screenshot](https://raw.githubusercontent.com/veteranbv/falliant/main/falliant/images/screenshot.png)
+![Falliant Demo](https://raw.githubusercontent.com/veteranbv/falliant/main/docs/demo.gif)
 
 ## Quick Start
 

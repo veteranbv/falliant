@@ -262,11 +262,12 @@ class GameRenderer:
         for i, line in enumerate(TITLE_ART):
             self._safe_addstr(art_y + i, art_x, line, title_attr)
 
-        # Attract-mode strip of all seven pieces under the title
+        # Attract-mode strip of all seven pieces under the title.
+        # 8 columns per piece keeps the strip inside the 60-column minimum.
         strip_y = art_y + 6
-        strip_x = (self.width - 7 * 9) // 2
+        strip_x = (self.width - 7 * 8) // 2
         for kind in range(7):
-            self._draw_mini_piece(kind, strip_y, strip_x + kind * 9)
+            self._draw_mini_piece(kind, strip_y, strip_x + kind * 8)
 
         items = [
             "Start Game",
