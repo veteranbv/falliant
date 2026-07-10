@@ -338,11 +338,14 @@ class GameUI:
                     and not self.game_state.game_over
                     and not self.new_high_score
                 ):
-                    self._add_high_score(
+                    added_high_score = self._add_high_score(
                         self.game_state.score,
                         self.game_state.level,
                         self.game_state.lines_cleared,
                     )
+                    if added_high_score:
+                        return
+
                 self.current_ui_state = STATE_MENU
             else:  # No
                 self.current_ui_state = STATE_GAME

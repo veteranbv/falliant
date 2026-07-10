@@ -1,0 +1,70 @@
+name: Auto Release
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect version change
+        id: detect
+        run: |
+          if [ "$(git rev-list --count HEAD)" -eq 1 ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git diff HEAD^ HEAD -- pyproject.toml | grep -E '^\+version = "'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.detect.outputs.changed == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Extract project version
+        if: steps.detect.outputs.changed == 'true'
+        id: get_version
+        run: |
+          VERSION=$(python - <<'PY'
+import tomllib
+from pathlib import Path
+
+data = tomllib.loads(Path("pyproject.toml").read_text())
+print(data['project']['version'])
+PY
+)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Check for existing tag
+        if: steps.detect.outputs.changed == 'true'
+        id: check_tag
+        run: |
+          VERSION="${{ steps.get_version.outputs.version }}"
+          if git rev-parse "v${VERSION}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub release
+        if: steps.detect.outputs.changed == 'true' && steps.check_tag.outputs.exists == 'false'
+        uses: peter-evans/create-release@v5
+        with:
+          tag_name: v${{ steps.get_version.outputs.version }}
+          release_name: Falliant v${{ steps.get_version.outputs.version }}
+          commitish: ${{ github.sha }}
+          generate_release_notes: true

@@ -42,7 +42,7 @@ After installation, simply run `falliant` in your terminal.
 
 ## Requirements
 
-- Python 3.6 or higher
+- Python 3.7 or higher
 - A terminal that supports curses and colors (most modern terminals do)
 - For Windows users: The package automatically installs the required `windows-curses` package
 

@@ -16,7 +16,7 @@ A terminal-based block stacking game inspired by classic block stacking games, w
 
 ## Requirements
 
-- Python 3.6+
+- Python 3.7+
 - A terminal that supports curses and colors (most modern terminals do)
 
 ## Installation
@@ -168,12 +168,9 @@ The version number is synchronized across GitHub and PyPI through these rules:
    - Version number updated in `pyproject.toml`
    - All changes committed and pushed
 
-2. **Creating the Release**
-   - Go to Releases page on GitHub
-   - Click "Draft a new release"
-   - Choose or create tag matching version (e.g., `vX.Y.Z`)
-   - Fill in release details
-   - Click "Publish release"
+2. **Merge the Version Bump**
+   - Review and merge the bump pull request into `main`
+   - The `Auto Release` workflow detects the new version, tags the commit, and publishes a GitHub Release with generated notes
 
 3. **Automated Publishing**
    The GitHub Actions workflow will automatically:
