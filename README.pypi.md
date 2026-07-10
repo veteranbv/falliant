@@ -1,6 +1,6 @@
 # Falliant
 
-A terminal-based block stacking game inspired by classic block stacking games, written in Python using the curses library.
+A terminal block stacking game with a genuine arcade soul. Two complete rule sets, pure Python standard library, zero dependencies.
 
 ![Falliant Screenshot](https://raw.githubusercontent.com/veteranbv/falliant/main/falliant/images/screenshot.png)
 
@@ -11,54 +11,27 @@ pip install falliant
 falliant
 ```
 
-## Game Features
+## Two Modes
 
-- Classic block-stacking gameplay with a modern twist
-- Multiple difficulty levels
-- Hold piece functionality
-- Next piece preview
-- High score system with personal records
-- Clean, colorful terminal interface
+- **Classic (1989)**: faithful NES rules. Re-roll randomizer, no wall kicks, instant lock, NES scoring and speed curve, kill screen at level 29.
+- **Modern (2006+)**: guideline rules. 7-bag randomizer, SRS wall kicks, hold, ghost piece, hard drop, lock delay, T-spins, combos, back-to-back, perfect clears.
 
-## How to Play
+Clear four lines and the game says its own name: **FALLIANT!**
 
-After installation, simply run `falliant` in your terminal.
+## Controls
 
-### Controls
+- **← → / A D**: move, **↓ / S**: soft drop
+- **↑ / W / X**: rotate clockwise, **Z**: counter-clockwise
+- **Space**: hard drop, **C**: hold (Modern mode)
+- **P**: pause, **Q**: quit to menu
 
-- **←, ↓, →** or **A, S, D**: Move block
-- **↑** or **W**: Rotate block
-- **Space**: Drop block
-- **C**: Hold current block
-- **P**: Pause game
-- **Q**: Quit to menu
+## Features
 
-### Scoring
+- Separate top-10 leaderboards per mode with arcade-style initials entry
+- Line clear flash animations and score callouts (T-SPIN! B2B! PERFECT CLEAR!)
+- Flicker-free rendering and input handling built for fast play
+- High scores stored per user, shared across every directory you play from
 
-- Single line: 40 × level
-- Double line: 100 × level
-- Triple line: 300 × level
-- Falliant! (4 lines): 1200 × level
+Requires Python 3.9+ and a color terminal at least 60x24.
 
-## Requirements
-
-- Python 3.7 or higher
-- A terminal that supports curses and colors (most modern terminals do)
-- For Windows users: The package automatically installs the required `windows-curses` package
-
-## Troubleshooting
-
-If you encounter display issues:
-
-1. Ensure your terminal window is at least 80×24 characters
-2. Check that your terminal supports colors
-3. For Windows users: Use Windows Terminal or another modern terminal emulator
-
-## Links
-
-- [GitHub Repository](https://github.com/veteranbv/falliant)
-- [Bug Reports](https://github.com/veteranbv/falliant/issues)
-
-## License
-
-Released under the MIT License.
+Source, issues, and contributions: [github.com/veteranbv/falliant](https://github.com/veteranbv/falliant)

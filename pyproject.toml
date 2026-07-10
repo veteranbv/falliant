@@ -1,23 +1,38 @@
 [build-system]
-requires = [ "setuptools>=42", "wheel",]
+requires = [ "setuptools>=61", "wheel",]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "falliant"
-version = "1.0.2"
-description = "A terminal-based block stacking game"
+version = "2.0.0"
+description = "A terminal block stacking game with Classic (NES) and Modern (guideline) modes"
 readme = "README.pypi.md"
-requires-python = ">=3.7"
+requires-python = ">=3.9"
 license = "MIT"
-classifiers = [ "Programming Language :: Python :: 3", "Operating System :: OS Independent", "Environment :: Console :: Curses", "Topic :: Games/Entertainment :: Puzzle Games",]
+keywords = [ "tetris", "game", "terminal", "curses", "tui", "arcade", "puzzle", "retro",]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console :: Curses",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Games/Entertainment :: Puzzle Games",
+]
 dependencies = [ "windows-curses;platform_system=='Windows'",]
 [[project.authors]]
 name = "Henry Sowell"
 email = "henry@homelab.engineering"
 
+[project.optional-dependencies]
+dev = [ "pytest",]
+
 [project.urls]
 Homepage = "https://github.com/veteranbv/falliant"
+Changelog = "https://github.com/veteranbv/falliant/blob/main/CHANGELOG.md"
 "Bug Tracker" = "https://github.com/veteranbv/falliant/issues"
 
 [project.scripts]
 falliant = "falliant.__main__:main"
+
+[tool.setuptools]
+packages = [ "falliant",]
