@@ -1,776 +1,373 @@
 """
-Renderer module for Falliant
-Handles drawing the game elements to the screen using curses
+Renderer for Falliant. All curses drawing lives here.
+
+Every screen uses erase() rather than clear(): both wipe the virtual
+screen, but clear() also forces a full physical repaint, which flickers.
+curses diffs the virtual and physical screens on refresh, so erase()
+gives flicker-free rendering for free.
 """
 
 import curses
-from typing import Dict, List
+from typing import Dict, List, Optional
 
-from .block import Block
-from .constants import BOARD_HEIGHT, BOARD_WIDTH, GAME_NAME
+from .constants import (
+    BOARD_HEIGHT,
+    BOARD_WIDTH,
+    GAME_NAME,
+    MODE_CLASSIC,
+    MODE_MODERN,
+    PIECE_CELLS,
+)
 from .game import GameState
+
+MIN_WIDTH = 60
+MIN_HEIGHT = 24
+
+CELL = "[]"
+GHOST = "░░"
+
+# Color pair ids. Pairs 1-7 are the pieces, indexed by piece kind + 1.
+PAIR_HIGHLIGHT = 8
+PAIR_TITLE = 9
+
+TITLE_ART = [
+    "    _________    __    __    _______    _   ________",
+    "   / ____/   |  / /   / /   /  _/   |  / | / /_  __/",
+    "  / /_  / /| | / /   / /    / // /| | /  |/ / / /   ",
+    " / __/ / ___ |/ /___/ /____/ // ___ |/ /|  / / /    ",
+    "/_/   /_/  |_/_____/_____/___/_/  |_/_/ |_/ /_/     ",
+]
+
+MODE_LABELS = {MODE_CLASSIC: "Classic", MODE_MODERN: "Modern"}
+
+BORDER_H = "═"
+BORDER_V = "║"
+BORDER_TL = "╔"
+BORDER_TR = "╗"
+BORDER_BL = "╚"
+BORDER_BR = "╝"
 
 
 class GameRenderer:
-    """Handles rendering the game to the terminal"""
+    """Draws every screen of the game to the terminal."""
 
     def __init__(self, stdscr):
-        """Initialize the renderer with the curses screen"""
         self.stdscr = stdscr
-        self.height, self.width = stdscr.getmaxyx()
-
-        # Initialize colors
+        self.resize()
         self._init_colors()
 
+    def resize(self):
+        self.height, self.width = self.stdscr.getmaxyx()
+
+    def too_small(self) -> bool:
+        return self.width < MIN_WIDTH or self.height < MIN_HEIGHT
+
     def _init_colors(self):
-        """Initialize color pairs for blocks and UI elements"""
         curses.start_color()
-
-        # Base colors
-        curses.init_pair(1, curses.COLOR_CYAN, curses.COLOR_BLACK)  # I-piece
-        curses.init_pair(2, curses.COLOR_YELLOW, curses.COLOR_BLACK)  # O-piece
-        curses.init_pair(3, curses.COLOR_MAGENTA, curses.COLOR_BLACK)  # T-piece
-        curses.init_pair(4, curses.COLOR_BLUE, curses.COLOR_BLACK)  # J-piece
-        curses.init_pair(5, curses.COLOR_WHITE, curses.COLOR_BLACK)  # L-piece
-        curses.init_pair(6, curses.COLOR_GREEN, curses.COLOR_BLACK)  # S-piece
-        curses.init_pair(7, curses.COLOR_RED, curses.COLOR_BLACK)  # Z-piece
-
-        # UI colors
-        curses.init_pair(8, curses.COLOR_BLACK, curses.COLOR_WHITE)  # Highlight
-        curses.init_pair(9, curses.COLOR_WHITE, curses.COLOR_BLACK)  # Normal text
-        curses.init_pair(10, curses.COLOR_YELLOW, curses.COLOR_BLACK)  # Title
-
-    def _safe_addch(self, y: int, x: int, ch, attr=0):
-        """Safely add a character to the screen, checking bounds"""
-        if 0 <= y < self.height - 1 and 0 <= x < self.width - 1:  # Leave 1 cell margin
+        # L-piece is orange when the terminal has 256 colors, white otherwise
+        orange = 208 if curses.COLORS >= 256 else curses.COLOR_WHITE
+        piece_colors = [
+            curses.COLOR_CYAN,  # I
+            curses.COLOR_YELLOW,  # O
+            curses.COLOR_MAGENTA,  # T
+            curses.COLOR_BLUE,  # J
+            orange,  # L
+            curses.COLOR_GREEN,  # S
+            curses.COLOR_RED,  # Z
+        ]
+        for i, color in enumerate(piece_colors):
             try:
-                self.stdscr.addch(y, x, ch, attr)
+                curses.init_pair(i + 1, color, curses.COLOR_BLACK)
             except curses.error:
-                pass  # Ignore errors (usually writing at bottom-right corner)
+                curses.init_pair(i + 1, curses.COLOR_WHITE, curses.COLOR_BLACK)
+        curses.init_pair(PAIR_HIGHLIGHT, curses.COLOR_BLACK, curses.COLOR_WHITE)
+        curses.init_pair(PAIR_TITLE, curses.COLOR_YELLOW, curses.COLOR_BLACK)
+
+    # ------------------------------------------------------------------
+    # Low-level helpers
 
     def _safe_addstr(self, y: int, x: int, string: str, attr=0):
-        """Safely add a string to the screen, checking bounds"""
-        if 0 <= y < self.height - 1:  # Check vertical bounds
-            # Handle horizontal bounds by truncating if needed
-            max_len = self.width - x - 1 if x >= 0 else 0
-            if max_len <= 0:
-                return
+        if not 0 <= y < self.height - 1:
+            return
+        if x < 0:
+            string = string[-x:]
+            x = 0
+        max_len = self.width - x - 1
+        if max_len <= 0:
+            return
+        try:
+            self.stdscr.addstr(y, x, string[:max_len], attr)
+        except curses.error:
+            pass
 
-            display_str = string[:max_len]
-            try:
-                self.stdscr.addstr(y, x, display_str, attr)
-            except curses.error:
-                pass  # Ignore errors
+    def _center(self, y: int, text: str, attr=0):
+        self._safe_addstr(y, (self.width - len(text)) // 2, text, attr)
 
-    def _draw_borders(
-        self, start_y: int, start_x: int, board_height: int, board_width: int
-    ):
-        """Draw borders around the game board using Unicode box-drawing characters"""
-        # Unicode box-drawing characters for better appearance
-        HORIZONTAL = "═"
-        VERTICAL = "║"
-        TOP_LEFT = "╔"
-        TOP_RIGHT = "╗"
-        BOTTOM_LEFT = "╚"
-        BOTTOM_RIGHT = "╝"
+    def _draw_borders(self, top: int, left: int, inner_height: int, inner_width: int):
+        for x in range(left + 1, left + inner_width + 1):
+            self._safe_addstr(top, x, BORDER_H)
+            self._safe_addstr(top + inner_height + 1, x, BORDER_H)
+        for y in range(top + 1, top + inner_height + 1):
+            self._safe_addstr(y, left, BORDER_V)
+            self._safe_addstr(y, left + inner_width + 1, BORDER_V)
+        self._safe_addstr(top, left, BORDER_TL)
+        self._safe_addstr(top, left + inner_width + 1, BORDER_TR)
+        self._safe_addstr(top + inner_height + 1, left, BORDER_BL)
+        self._safe_addstr(top + inner_height + 1, left + inner_width + 1, BORDER_BR)
 
-        # Draw horizontal borders
-        for x in range(start_x + 1, start_x + board_width + 1):
-            self._safe_addstr(start_y, x, HORIZONTAL)
-            self._safe_addstr(start_y + board_height + 1, x, HORIZONTAL)
+    def _draw_mini_piece(self, kind: int, y: int, x: int, attr_extra=0):
+        """Draw a piece in its spawn orientation at a screen position."""
+        attr = curses.color_pair(kind + 1) | attr_extra
+        for cx, cy in PIECE_CELLS[kind][0]:
+            self._safe_addstr(y + cy, x + cx * 2, CELL, attr)
 
-        # Draw vertical borders
-        for y in range(start_y + 1, start_y + board_height + 1):
-            self._safe_addstr(y, start_x, VERTICAL)
-            self._safe_addstr(y, start_x + board_width + 1, VERTICAL)
-
-        # Draw corners
-        self._safe_addstr(start_y, start_x, TOP_LEFT)
-        self._safe_addstr(start_y, start_x + board_width + 1, TOP_RIGHT)
-        self._safe_addstr(start_y + board_height + 1, start_x, BOTTOM_LEFT)
-        self._safe_addstr(
-            start_y + board_height + 1, start_x + board_width + 1, BOTTOM_RIGHT
+    def draw_too_small(self):
+        self.stdscr.erase()
+        self._center(self.height // 2 - 1, "Terminal too small!")
+        self._center(
+            self.height // 2 + 1,
+            f"{GAME_NAME} needs at least {MIN_WIDTH}x{MIN_HEIGHT} "
+            f"(current: {self.width}x{self.height})",
         )
+        self.stdscr.refresh()
 
-    def _draw_block_cell(self, y: int, x: int, color_pair: int):
-        """Draw a block cell with square brackets"""
-        self._safe_addstr(y, x, "[]", curses.color_pair(color_pair))
+    # ------------------------------------------------------------------
+    # Game screen
 
-    def _draw_block(
-        self,
-        block: Block,
-        start_y: int,
-        start_x: int,
-        board_offset_y: int = 0,
-        board_offset_x: int = 0,
-    ):
-        """Draw a block at the specified position"""
-        if block is None:
+    def draw_game(self, game: GameState, high_score_pending: bool = False):
+        self.stdscr.erase()
+
+        board_width = BOARD_WIDTH * 2  # each cell is two characters
+        sidebar_width = 18
+        total = board_width + 2 + 3 + sidebar_width
+        board_x = max(0, (self.width - total) // 2)
+        board_y = max(1, (self.height - (BOARD_HEIGHT + 2)) // 2)
+        sidebar_x = board_x + board_width + 2 + 3
+
+        self._draw_borders(board_y, board_x, BOARD_HEIGHT, board_width)
+
+        if game.paused:
+            # Blank the well while paused: no planning on company time
+            mid = board_y + BOARD_HEIGHT // 2
+            self._center_in_board(mid, board_x, board_width, "PAUSED", curses.A_BOLD)
+            self._center_in_board(mid + 1, board_x, board_width, "P to resume")
+        else:
+            self._draw_cells(game, board_y, board_x)
+
+        self._draw_sidebar(game, board_y, sidebar_x)
+
+        if game.event_timer > 0 and game.event and not game.paused:
+            self._center_in_board(
+                board_y - 1,
+                board_x,
+                board_width,
+                f" {game.event} ",
+                curses.color_pair(PAIR_TITLE) | curses.A_BOLD | curses.A_BLINK,
+            )
+
+        hint = (
+            "←→↓ move  ↑/Z rotate  SPACE drop  C hold  P pause  Q quit"
+            if game.mode == MODE_MODERN
+            else "←→ move  ↓ drop  ↑/Z rotate  P pause  Q quit"
+        )
+        self._center(self.height - 2, hint)
+
+        if game.game_over:
+            self._draw_game_over(game, high_score_pending)
+
+        self.stdscr.refresh()
+
+    def _center_in_board(self, y: int, board_x: int, board_width: int, text: str, attr=0):
+        x = board_x + 1 + (board_width - len(text)) // 2
+        self._safe_addstr(y, x, text, attr)
+
+    def _draw_cells(self, game: GameState, board_y: int, board_x: int):
+        # Placed cells, with completed rows flashing during the clear animation
+        flash_on = int(game.clear_timer / 0.09) % 2 == 0 if game.clearing_lines else False
+        clearing = set(game.clearing_lines)
+        for y in range(BOARD_HEIGHT):
+            row_flashes = y in clearing and flash_on
+            for x in range(BOARD_WIDTH):
+                value = game.board[y][x]
+                if not value:
+                    continue
+                attr = (
+                    curses.A_REVERSE | curses.A_BOLD
+                    if row_flashes
+                    else curses.color_pair(value)
+                )
+                self._safe_addstr(board_y + 1 + y, board_x + 1 + x * 2, CELL, attr)
+
+        if game.game_over:
             return
 
-        shape = block.shape
-        # Color pair is shape_index + 1 because color pairs start at 1
-        color_pair = block.shape_index + 1
-
-        for y, row in enumerate(shape):
-            for x in range(len(row)):
-                # Look for "[]" in each two characters
-                if x + 1 < len(row) and row[x : x + 2] == "[]":
-                    draw_y = start_y + y + board_offset_y
-                    draw_x = start_x + x + board_offset_x
-
-                    if 0 <= draw_y < self.height and 0 <= draw_x + 1 < self.width:
-                        self._draw_block_cell(draw_y, draw_x, color_pair)
-
-    def _draw_board(self, game_state: GameState, start_y: int, start_x: int):
-        """Draw the game board and placed blocks"""
-        # Draw border around the board
-        self._draw_borders(start_y, start_x, BOARD_HEIGHT, BOARD_WIDTH * 2)
-
-        # Draw placed blocks
-        for y in range(BOARD_HEIGHT):
-            for x in range(BOARD_WIDTH):
-                color_pair = game_state.board[y][x]
-
-                if color_pair != 0:
-                    self._draw_block_cell(
-                        start_y + y + 1, start_x + x * 2 + 1, color_pair
+        # Ghost first so the real piece draws over it when they overlap
+        if game.current:
+            pair = curses.color_pair(game.current.kind + 1)
+            for x, y in game.ghost_cells():
+                if 0 <= y < BOARD_HEIGHT and 0 <= x < BOARD_WIDTH:
+                    self._safe_addstr(
+                        board_y + 1 + y, board_x + 1 + x * 2, GHOST, pair | curses.A_DIM
+                    )
+            for x, y in game.current.cells():
+                if 0 <= y < BOARD_HEIGHT and 0 <= x < BOARD_WIDTH:
+                    self._safe_addstr(
+                        board_y + 1 + y, board_x + 1 + x * 2, CELL, pair | curses.A_BOLD
                     )
 
-        # Draw current block
-        if game_state.current_block and not game_state.game_over:
-            shape = game_state.current_block.shape
-            # Color pair is shape_index + 1 because color pairs start at 1
-            color_pair = game_state.current_block.shape_index + 1
+    def _draw_sidebar(self, game: GameState, board_y: int, x: int):
+        title_attr = curses.color_pair(PAIR_TITLE) | curses.A_BOLD
+        self._safe_addstr(board_y, x, GAME_NAME.upper(), title_attr)
+        self._safe_addstr(board_y + 1, x, f"{MODE_LABELS[game.mode]} Mode")
 
-            # Special handling for I-piece horizontal (index 0, rotation 0)
-            if (
-                game_state.current_block.shape_index == 0
-                and game_state.current_block.rotation == 0
-            ):
-                # Draw each cell carefully
-                row = shape[0]
-                for x in range(len(row)):
-                    if x + 1 < len(row) and row[x : x + 2] == "[]":
-                        # Calculate the proper position
-                        board_x = game_state.current_block.x + (x // 2)
-                        board_y = game_state.current_block.y
+        self._safe_addstr(board_y + 3, x, f"Score {game.score:>9}")
+        self._safe_addstr(board_y + 4, x, f"Level {game.level:>9}")
+        self._safe_addstr(board_y + 5, x, f"Lines {game.lines_cleared:>9}")
 
-                        if 0 <= board_y < BOARD_HEIGHT and 0 <= board_x < BOARD_WIDTH:
-                            self._draw_block_cell(
-                                start_y + board_y + 1,
-                                start_x + board_x * 2 + 1,
-                                color_pair,
-                            )
-            else:
-                # Draw other blocks normally
-                for y, row in enumerate(shape):
-                    for x in range(len(row)):
-                        # Look for "[]" in each two characters
-                        if x + 1 < len(row) and row[x : x + 2] == "[]":
-                            board_y = game_state.current_block.y + y
-                            board_x = game_state.current_block.x + (x // 2)
+        self._safe_addstr(board_y + 7, x, "Next", curses.A_UNDERLINE)
+        for i, kind in enumerate(game.next_queue):
+            self._draw_mini_piece(kind, board_y + 8 + i * 3, x + 1)
 
-                            if (
-                                0 <= board_y < BOARD_HEIGHT
-                                and 0 <= board_x < BOARD_WIDTH
-                            ):
-                                self._draw_block_cell(
-                                    start_y + board_y + 1,
-                                    start_x + board_x * 2 + 1,
-                                    color_pair,
-                                )
+        if game.mode == MODE_MODERN:
+            self._safe_addstr(board_y + 17, x, "Hold", curses.A_UNDERLINE)
+            if game.hold_kind is not None:
+                extra = 0 if game.can_hold else curses.A_DIM
+                self._draw_mini_piece(game.hold_kind, board_y + 18, x + 1, extra)
 
-    def _draw_sidebar(
-        self, game_state: GameState, start_y: int, sidebar_x: int, sidebar_width: int
-    ):
-        """Draw the sidebar with game information"""
-        # Draw game title
-        title = GAME_NAME
-        title_x = sidebar_x + (sidebar_width - len(title)) // 2
-        self._safe_addstr(
-            start_y, title_x, title, curses.color_pair(10) | curses.A_BOLD
-        )
-
-        # Calculate heights to make everything fit within board height
-        section_height = BOARD_HEIGHT // 3
-
-        # Draw score info section
-        score_y = start_y + 2
-        self._safe_addstr(score_y, sidebar_x, f"Score: {game_state.score}")
-        self._safe_addstr(score_y + 1, sidebar_x, f"Level: {game_state.level}")
-        self._safe_addstr(score_y + 2, sidebar_x, f"Lines: {game_state.lines_cleared}")
-
-        # Draw next block preview
-        next_label_y = score_y + section_height
-        self._safe_addstr(next_label_y, sidebar_x, "Next:")
-
-        if game_state.next_block:
-            next_block_y = next_label_y + 1
-            next_block_x = sidebar_x + 2
-            # Color pair is shape_index + 1 because color pairs start at 1
-            color_pair = game_state.next_block.shape_index + 1
-
-            # Special handling for different block shapes
-            shape = game_state.next_block.shape
-
-            # For I-piece horizontal (rotation 0), display it properly
-            if (
-                game_state.next_block.shape_index == 0
-                and game_state.next_block.rotation == 0
-            ):
-                # Draw it character by character to ensure it fits
-                for x in range(min(len(shape[0]), 8)):
-                    if x + 1 < len(shape[0]) and shape[0][x : x + 2] == "[]":
-                        self._safe_addstr(
-                            next_block_y,
-                            next_block_x + x,
-                            "[]",
-                            curses.color_pair(color_pair),
-                        )
-            else:
-                # Draw other blocks normally
-                for y, row in enumerate(shape):
-                    for x in range(min(len(row), sidebar_width - 4)):
-                        # Look for "[]" in each two characters
-                        if x + 1 < len(row) and row[x : x + 2] == "[]":
-                            self._safe_addstr(
-                                next_block_y + y,
-                                next_block_x + x,
-                                "[]",
-                                curses.color_pair(color_pair),
-                            )
-
-        # Draw held block
-        hold_label_y = next_label_y + section_height
-        self._safe_addstr(hold_label_y, sidebar_x, "Hold:")
-
-        if game_state.hold_block_index is not None:
-            hold_y = hold_label_y + 1
-            hold_x = sidebar_x + 2
-
-            # Create a temporary block for display
-            temp_block = Block(game_state.hold_block_index, 0, 0, 0)
-
-            # Special handling for I-piece in hold
-            if game_state.hold_block_index == 0:
-                shape = temp_block.shape
-                for x in range(min(len(shape[0]), 8)):
-                    if x + 1 < len(shape[0]) and shape[0][x : x + 2] == "[]":
-                        self._safe_addstr(
-                            hold_y,
-                            hold_x + x,
-                            "[]",
-                            curses.color_pair(game_state.hold_block_index + 1),
-                        )
-            else:
-                # Draw the held block
-                for y, row in enumerate(temp_block.shape):
-                    for x in range(min(len(row), sidebar_width - 4)):
-                        # Look for "[]" in each two characters
-                        if x + 1 < len(row) and row[x : x + 2] == "[]":
-                            self._safe_addstr(
-                                hold_y + y,
-                                hold_x + x,
-                                "[]",
-                                curses.color_pair(game_state.hold_block_index + 1),
-                            )
-
-        # Draw controls (compact version)
-        controls_y = start_y + BOARD_HEIGHT - 7
-        self._safe_addstr(controls_y, sidebar_x, "Controls:", curses.A_UNDERLINE)
-        self._safe_addstr(controls_y + 1, sidebar_x, "←/→/A/D: Move")
-        self._safe_addstr(controls_y + 2, sidebar_x, "↓/S: Down")
-        self._safe_addstr(controls_y + 3, sidebar_x, "↑/W: Rotate")
-        self._safe_addstr(controls_y + 4, sidebar_x, "Space: Drop")
-        self._safe_addstr(controls_y + 5, sidebar_x, "C: Hold")
-        self._safe_addstr(controls_y + 6, sidebar_x, "P: Pause Q: Quit")
-
-    def draw_game_screen(self, game_state: GameState):
-        """Draw the main game screen with board, next block, hold block, and controls"""
-        self.stdscr.clear()
-
-        # Calculate board dimensions
-        board_display_width = BOARD_WIDTH * 2
-
-        # Calculate positions for board and sidebar
-        board_start_x = (self.width - board_display_width - 25) // 2
-        board_start_y = (self.height - BOARD_HEIGHT) // 2
-        sidebar_x = board_start_x + board_display_width + 5
-        sidebar_width = 20
-
-        # Draw board and UI elements
-        self._draw_board(game_state, board_start_y, board_start_x)
-        self._draw_sidebar(game_state, board_start_y, sidebar_x, sidebar_width)
-
-        # Draw pause message if needed
-        if game_state.paused:
-            self._draw_paused(
-                board_start_y, board_start_x, BOARD_HEIGHT, board_display_width
-            )
-
-        self.stdscr.refresh()
-
-    def draw_game_over(self, game_state):
-        """Draw the game over screen with final score"""
-        # First draw the game screen as background
-        self.draw_game_screen(game_state)
-
-        # Calculate center position
-        center_y = self.height // 2
-        center_x = self.width // 2
-
-        # Create a game over message box
+    def _draw_game_over(self, game: GameState, high_score_pending: bool):
         box_width = 40
         box_height = 7
-        box_start_y = center_y - 3
-        box_start_x = center_x - box_width // 2
-
-        # Draw background for the message box (filled rectangle)
+        top = self.height // 2 - box_height // 2
+        left = (self.width - box_width) // 2
         for y in range(box_height):
-            for x in range(box_width):
-                self._safe_addstr(
-                    box_start_y + y, box_start_x + x, " ", curses.A_REVERSE
-                )
-
-        # Draw border for the message box
-        for x in range(box_width):
-            self._safe_addstr(box_start_y, box_start_x + x, " ", curses.A_REVERSE)
-            self._safe_addstr(
-                box_start_y + box_height - 1, box_start_x + x, " ", curses.A_REVERSE
-            )
-
-        for y in range(box_height):
-            self._safe_addstr(box_start_y + y, box_start_x, " ", curses.A_REVERSE)
-            self._safe_addstr(
-                box_start_y + y, box_start_x + box_width - 1, " ", curses.A_REVERSE
-            )
-
-        # Draw the title
-        title = "GAME OVER"
-        title_y = box_start_y + 1
-        title_x = center_x - len(title) // 2
-        self._safe_addstr(title_y, title_x, title, curses.A_BOLD | curses.color_pair(1))
-
-        # Draw final score
-        score_text = f"Final Score: {game_state.score}"
-        score_x = center_x - len(score_text) // 2
-        self._safe_addstr(box_start_y + 3, score_x, score_text, curses.A_BOLD)
-
-        # Draw high score hint
-        instructions = "Press ANY KEY to continue..."
-        instructions_x = center_x - len(instructions) // 2
-        self._safe_addstr(box_start_y + 5, instructions_x, instructions)
-
-        self.stdscr.refresh()
-
-    def _draw_paused(
-        self, start_y: int, start_x: int, board_height: int, board_width: int
-    ):
-        """Draw the pause message"""
-        message = "PAUSED"
-        msg_y = start_y + board_height // 2
-        msg_x = start_x + (board_width - len(message)) // 2
-
-        self._safe_addstr(msg_y, msg_x, message, curses.A_BOLD)
-        self._safe_addstr(msg_y + 1, msg_x - 6, "Press P to continue", curses.A_BOLD)
-
-    def draw_menu(self, selected_option: int, high_scores: List[Dict]):
-        """Draw the main menu"""
-        self.stdscr.clear()
-
-        # Calculate center position
-        center_y = self.height // 2
-        center_x = self.width // 2
-
-        # Draw game title
-        title = GAME_NAME
-        title_y = center_y - 5
-        title_x = center_x - len(title) // 2
-        self._safe_addstr(
-            title_y, title_x, title, curses.color_pair(10) | curses.A_BOLD
+            self._safe_addstr(top + y, left, " " * box_width, curses.A_REVERSE)
+        self._center(top + 1, "GAME OVER", curses.A_REVERSE | curses.A_BOLD)
+        self._center(top + 3, f"Final Score: {game.score}", curses.A_REVERSE)
+        message = (
+            "NEW HIGH SCORE! Press any key..."
+            if high_score_pending
+            else "Press any key to continue..."
         )
+        self._center(top + 5, message, curses.A_REVERSE)
 
-        # Draw menu options
-        menu_options = ["Start Game", "Level Select", "High Scores", "Quit"]
+    # ------------------------------------------------------------------
+    # Menu
 
-        for i, option in enumerate(menu_options):
-            menu_y = center_y - 2 + i
-            menu_x = center_x - len(option) // 2
+    def draw_menu(self, selected: int, mode: str, level: int, best: Optional[int]):
+        self.stdscr.erase()
 
-            # Highlight selected option
-            if i == selected_option:
-                self._safe_addstr(menu_y, menu_x, option, curses.color_pair(8))
-            else:
-                self._safe_addstr(menu_y, menu_x, option)
+        art_y = max(1, self.height // 2 - 10)
+        art_x = (self.width - len(TITLE_ART[0])) // 2
+        title_attr = curses.color_pair(PAIR_TITLE) | curses.A_BOLD
+        for i, line in enumerate(TITLE_ART):
+            self._safe_addstr(art_y + i, art_x, line, title_attr)
 
-        # Draw highest score if available
-        if high_scores and len(high_scores) > 0:
-            high_score = max(score["score"] for score in high_scores)
-            score_text = f"High Score: {high_score}"
-            score_y = center_y + 3
-            score_x = center_x - len(score_text) // 2
-            self._safe_addstr(score_y, score_x, score_text)
+        # Attract-mode strip of all seven pieces under the title
+        strip_y = art_y + 6
+        strip_x = (self.width - 7 * 9) // 2
+        for kind in range(7):
+            self._draw_mini_piece(kind, strip_y, strip_x + kind * 9)
 
-        # Draw controls
-        controls_text = "↑/↓: Select | Enter: Confirm"
-        controls_y = self.height - 2
-        controls_x = center_x - len(controls_text) // 2
-        self._safe_addstr(controls_y, controls_x, controls_text)
-
-        self.stdscr.refresh()
-
-    def draw_level_select(self, selected_level: int, max_level: int):
-        """Draw the level select screen"""
-        self.stdscr.clear()
-
-        # Calculate center position
-        center_y = self.height // 2
-        center_x = self.width // 2
-
-        # Draw title
-        title = "Select Starting Level"
-        title_y = center_y - 5
-        title_x = center_x - len(title) // 2
-        self._safe_addstr(
-            title_y, title_x, title, curses.color_pair(10) | curses.A_BOLD
-        )
-
-        # Draw level options
-        levels_per_row = 5
-        levels_row_start = center_y - 2
-
-        for level in range(1, max_level + 1):
-            row = (level - 1) // levels_per_row
-            col = (level - 1) % levels_per_row
-
-            level_y = levels_row_start + row
-            level_x = center_x - levels_per_row * 3 + col * 6
-
-            # Highlight selected level
-            if level == selected_level:
-                self._safe_addstr(level_y, level_x, f"{level:2d}", curses.color_pair(8))
-            else:
-                self._safe_addstr(level_y, level_x, f"{level:2d}")
-
-        # Draw controls
-        controls_text = "←/→/↑/↓: Select | Enter: Confirm | Esc: Back"
-        controls_y = self.height - 2
-        controls_x = center_x - len(controls_text) // 2
-        self._safe_addstr(controls_y, controls_x, controls_text)
-
-        self.stdscr.refresh()
-
-    def draw_enter_initials(self, current_initials, initial_index=0):
-        """Draw the screen for entering initials for a new high score"""
-        # Clear screen
-        self.stdscr.clear()
-
-        # Calculate center positions
-        center_y = self.height // 2 - 4
-        center_x = self.width // 2
-
-        # Draw title
-        title = "NEW HIGH SCORE!"
-        title_x = center_x - len(title) // 2
-        self._safe_addstr(
-            center_y, title_x, title, curses.A_BOLD | curses.color_pair(10)
-        )
-
-        # Draw instruction
-        instruction = "Enter your initials:"
-        instruction_x = center_x - len(instruction) // 2
-        self._safe_addstr(center_y + 2, instruction_x, instruction)
-
-        # Draw initials boxes
-        initials_y = center_y + 4
-        box_width = 3
-        spacing = 2
-        total_width = (box_width + spacing) * 3 - spacing
-        start_x = center_x - total_width // 2
-
-        for i in range(3):
-            box_x = start_x + i * (box_width + spacing)
-
-            # Draw box outline
-            is_selected = i == initial_index
-            box_attrs = curses.A_BOLD if is_selected else 0
-
-            # Top of box
-            self._safe_addstr(initials_y, box_x, "+", box_attrs)
-            self._safe_addstr(initials_y, box_x + 1, "-", box_attrs)
-            self._safe_addstr(initials_y, box_x + 2, "-", box_attrs)
-            self._safe_addstr(initials_y, box_x + 3, "-", box_attrs)
-            self._safe_addstr(initials_y, box_x + 4, "+", box_attrs)
-
-            # Sides of box
-            self._safe_addstr(initials_y + 1, box_x, "|", box_attrs)
-            self._safe_addstr(initials_y + 1, box_x + 4, "|", box_attrs)
-
-            # Bottom of box
-            self._safe_addstr(initials_y + 2, box_x, "+", box_attrs)
-            self._safe_addstr(initials_y + 2, box_x + 1, "-", box_attrs)
-            self._safe_addstr(initials_y + 2, box_x + 2, "-", box_attrs)
-            self._safe_addstr(initials_y + 2, box_x + 3, "-", box_attrs)
-            self._safe_addstr(initials_y + 2, box_x + 4, "+", box_attrs)
-
-            # Draw the initial letter
-            letter_x = box_x + 2
-            letter_attr = curses.A_BOLD
-            if is_selected:
-                letter_attr |= curses.A_REVERSE
-            self._safe_addstr(
-                initials_y + 1, letter_x, current_initials[i], letter_attr
-            )
-
-        # Draw controls
-        controls_y = initials_y + 5
-        controls = [
-            "↑/W: Previous Letter",
-            "↓/S: Next Letter",
-            "←/A: Previous Position",
-            "→/D: Next Position",
-            "Enter: Confirm",
-            "Esc: Cancel",
+        items = [
+            "Start Game",
+            f"Mode  < {MODE_LABELS[mode]:7} >",
+            f"Level < {level:2d}      >",
+            "High Scores",
+            "Quit",
         ]
+        menu_y = strip_y + 4
+        for i, item in enumerate(items):
+            attr = curses.color_pair(PAIR_HIGHLIGHT) if i == selected else 0
+            self._center(menu_y + i, f"  {item}  ", attr)
 
-        for i, control in enumerate(controls):
-            control_x = center_x - len(control) // 2
-            self._safe_addstr(controls_y + i, control_x, control)
+        if best is not None:
+            self._center(
+                menu_y + len(items) + 2,
+                f"Best ({MODE_LABELS[mode]}): {best}",
+                curses.A_BOLD,
+            )
 
+        self._center(self.height - 2, "↑↓ select  ←→ adjust  ENTER confirm  Q quit")
         self.stdscr.refresh()
 
-    def draw_high_scores(self, high_scores, selected_index):
-        """Draw the high scores screen"""
-        self.stdscr.clear()
+    # ------------------------------------------------------------------
+    # High scores
 
-        # Draw title
-        title = "HIGH SCORES"
-        title_x = (self.width - len(title)) // 2
-        self._safe_addstr(2, title_x, title, curses.A_BOLD | curses.color_pair(10))
+    def draw_high_scores(self, entries: List[Dict], mode: str):
+        self.stdscr.erase()
+        self._center(2, "HIGH SCORES", curses.color_pair(PAIR_TITLE) | curses.A_BOLD)
 
-        # Draw table headers
-        header_y = 5
-        header_x = self.width // 2 - 25
-        self._safe_addstr(header_y, header_x, "RANK", curses.A_UNDERLINE)
-        self._safe_addstr(header_y, header_x + 8, "INITIALS", curses.A_UNDERLINE)
-        self._safe_addstr(header_y, header_x + 20, "SCORE", curses.A_UNDERLINE)
-        self._safe_addstr(header_y, header_x + 30, "LEVEL", curses.A_UNDERLINE)
-        self._safe_addstr(header_y, header_x + 40, "LINES", curses.A_UNDERLINE)
-        self._safe_addstr(header_y, header_x + 50, "DATE", curses.A_UNDERLINE)
+        tabs_y = 4
+        tab_x = self.width // 2 - 11
+        for i, m in enumerate((MODE_CLASSIC, MODE_MODERN)):
+            label = f" {MODE_LABELS[m].upper()} "
+            attr = curses.color_pair(PAIR_HIGHLIGHT) if m == mode else 0
+            self._safe_addstr(tabs_y, tab_x + i * 12, label, attr)
 
-        # Draw high scores
-        if high_scores:
-            for i, score in enumerate(high_scores):
-                score_y = header_y + i + 2
-                rank = f"{i + 1:2d}."
+        header_y = 6
+        header_x = self.width // 2 - 24
+        columns = (("RANK", 0), ("NAME", 7), ("SCORE", 14), ("LEVEL", 24), ("LINES", 31), ("DATE", 38))
+        for label, offset in columns:
+            self._safe_addstr(header_y, header_x + offset, label, curses.A_UNDERLINE)
 
-                # Get initials (handle old high scores without initials)
-                initials = score.get("initials", "---")
-
-                # Get date (handle old high scores without date)
-                date = score.get("date", "")
-
-                # Highlight selected score
-                attr = curses.A_BOLD if i == selected_index else 0
-                self._safe_addstr(score_y, header_x, rank, attr)
-                self._safe_addstr(score_y, header_x + 8, initials, attr)
-                self._safe_addstr(score_y, header_x + 20, f"{score['score']:6d}", attr)
-                self._safe_addstr(score_y, header_x + 30, f"{score['level']:2d}", attr)
-                self._safe_addstr(score_y, header_x + 40, f"{score['lines']:3d}", attr)
-                if date:
-                    self._safe_addstr(score_y, header_x + 50, date, attr)
+        if entries:
+            for i, entry in enumerate(entries):
+                y = header_y + 2 + i
+                self._safe_addstr(y, header_x, f"{i + 1:2d}.")
+                self._safe_addstr(y, header_x + 7, entry.get("initials", "---"))
+                self._safe_addstr(y, header_x + 14, f"{entry['score']:>8}")
+                self._safe_addstr(y, header_x + 24, f"{entry.get('level', 0):>5}")
+                self._safe_addstr(y, header_x + 31, f"{entry.get('lines', 0):>5}")
+                self._safe_addstr(y, header_x + 38, entry.get("date", ""))
         else:
-            self._safe_addstr(
-                header_y + 2, (self.width - 20) // 2, "No high scores yet!"
-            )
+            self._center(header_y + 2, "No high scores yet!")
 
-        # Draw instructions
-        instructions = "ESC: Back to Menu"
-        self._safe_addstr(
-            self.height - 3, (self.width - len(instructions)) // 2, instructions
-        )
-
+        self._center(self.height - 2, "←→ switch mode  ESC back")
         self.stdscr.refresh()
 
-    def draw_confirm_quit(self, selected_option: int):
-        """Draw confirmation dialog for quitting the game"""
-        self.stdscr.clear()
+    # ------------------------------------------------------------------
+    # Initials entry
 
-        # Calculate center position
-        center_y = self.height // 2
+    def draw_enter_initials(
+        self, initials: List[str], selected: int, score: int, mode: str
+    ):
+        self.stdscr.erase()
+        top = self.height // 2 - 6
+
+        self._center(top, "NEW HIGH SCORE!", curses.color_pair(PAIR_TITLE) | curses.A_BOLD)
+        self._center(top + 2, f"{score} points  ({MODE_LABELS[mode]} Mode)")
+        self._center(top + 4, "Enter your initials:")
+
+        boxes_y = top + 6
+        total_width = 3 * 5 + 2 * 2
+        start_x = (self.width - total_width) // 2
+        for i in range(3):
+            x = start_x + i * 7
+            attr = curses.A_BOLD if i == selected else 0
+            self._safe_addstr(boxes_y, x, "+---+", attr)
+            self._safe_addstr(boxes_y + 1, x, "|", attr)
+            self._safe_addstr(boxes_y + 1, x + 4, "|", attr)
+            self._safe_addstr(boxes_y + 2, x, "+---+", attr)
+            letter_attr = curses.A_BOLD | (curses.A_REVERSE if i == selected else 0)
+            self._safe_addstr(boxes_y + 1, x + 2, initials[i], letter_attr)
+
+        self._center(boxes_y + 5, "Type letters, or ↑↓ to cycle and ←→ to move")
+        self._center(boxes_y + 6, "ENTER confirm  ESC cancel")
+        self.stdscr.refresh()
+
+    # ------------------------------------------------------------------
+    # Quit confirmation
+
+    def draw_confirm_quit(self, yes_selected: bool):
+        self.stdscr.erase()
+        top = self.height // 2 - 3
+        left = (self.width - 40) // 2
+        self._draw_borders(top, left, 4, 40)
+        self._center(top + 2, "Quit to menu? Progress will be lost.")
+        no_attr = 0 if yes_selected else curses.color_pair(PAIR_HIGHLIGHT)
+        yes_attr = curses.color_pair(PAIR_HIGHLIGHT) if yes_selected else 0
         center_x = self.width // 2
-
-        # Draw dialog
-        dialog_width = 40
-        dialog_height = 5
-        dialog_start_y = center_y - dialog_height // 2
-        dialog_start_x = center_x - dialog_width // 2
-
-        # Draw borders
-        self._draw_borders(dialog_start_y, dialog_start_x, dialog_height, dialog_width)
-
-        # Draw message
-        message = "Are you sure you want to quit?"
-        message_y = dialog_start_y + 1
-        message_x = center_x - len(message) // 2
-        self._safe_addstr(message_y, message_x, message)
-
-        # Draw options
-        options = ["No", "Yes"]
-        options_y = message_y + 2
-
-        for i, option in enumerate(options):
-            option_x = center_x - 5 + i * 10
-
-            # Highlight selected option
-            if i == selected_option:
-                self._safe_addstr(options_y, option_x, option, curses.color_pair(8))
-            else:
-                self._safe_addstr(options_y, option_x, option)
-
+        self._safe_addstr(top + 4, center_x - 8, " No ", no_attr)
+        self._safe_addstr(top + 4, center_x + 4, " Yes ", yes_attr)
+        self._center(self.height - 2, "←→ select  ENTER confirm  ESC back")
         self.stdscr.refresh()
-
-    def draw_font_recommendation(self):
-        """Display a message recommending a monospace font for best experience"""
-        # Clear screen first
-        self.stdscr.clear()
-
-        # Calculate center of screen
-        center_y = self.height // 2
-
-        # Draw game title
-        title = GAME_NAME
-        title_x = (self.width - len(title)) // 2
-        self._safe_addstr(
-            center_y - 5, title_x, title, curses.color_pair(10) | curses.A_BOLD
-        )
-
-        # Draw recommendation
-        message = "For the best experience, please use a monospaced font."
-        message_x = (self.width - len(message)) // 2
-        self._safe_addstr(center_y - 2, message_x, message)
-
-        # Add examples of good fonts
-        fonts = "Recommended: Fira Code, JetBrains Mono, Hack, or IBM Plex Mono"
-        fonts_x = (self.width - len(fonts)) // 2
-        self._safe_addstr(center_y, fonts_x, fonts)
-
-        # Add press key message
-        continue_msg = "Press any key to continue..."
-        continue_x = (self.width - len(continue_msg)) // 2
-        self._safe_addstr(center_y + 3, continue_x, continue_msg)
-
-        # Refresh and wait for key
-        self.stdscr.refresh()
-        self.stdscr.getch()
-
-    def draw_intro_screen(self):
-        """Display a proper intro screen with game information and tetromino graphic"""
-        # Clear screen first
-        self.stdscr.clear()
-
-        # Calculate center positions
-        center_y = 4
-        center_x = self.width // 2
-
-        # Draw ASCII art title
-        title_art = [
-            "    _________    __    __    _______    _   ________",
-            "   / ____/   |  / /   / /   /  _/   |  / | / /_  __/",
-            "  / /_  / /| | / /   / /    / // /| | /  |/ / / /   ",
-            " / __/ / ___ |/ /___/ /____/ // ___ |/ /|  / / /    ",
-            "/_/   /_/  |_/_____/_____/___/_/  |_/_/ |_/ /_/     ",
-        ]
-
-        # Find the longest line to calculate proper centering
-        max_width = max(len(line) for line in title_art)
-        title_x = center_x - max_width // 2
-
-        for i, line in enumerate(title_art):
-            self._safe_addstr(
-                center_y + i, title_x, line, curses.color_pair(10) | curses.A_BOLD
-            )
-
-        # Draw game description
-        desc_y = center_y + 7
-        description = [
-            "A Terminal-based Block Stacking Game",
-            "",
-            "Stack blocks to complete lines and score points!",
-            "As you clear more lines, the game gets faster.",
-        ]
-
-        for i, line in enumerate(description):
-            desc_x = center_x - len(line) // 2
-            self._safe_addstr(desc_y + i, desc_x, line)
-
-        # Draw tetromino pieces with better layout
-        blocks_y = desc_y + 6
-
-        # I-piece (Cyan)
-        i_piece_x = center_x - 12
-        self._safe_addstr(blocks_y, i_piece_x, "[][][][]", curses.color_pair(1))
-
-        # O-piece (Yellow)
-        o_piece_x = center_x - 12
-        self._safe_addstr(blocks_y + 2, o_piece_x, "[][]", curses.color_pair(2))
-        self._safe_addstr(blocks_y + 3, o_piece_x, "[][]", curses.color_pair(2))
-
-        # T-piece (Magenta)
-        t_piece_x = center_x
-        self._safe_addstr(blocks_y, t_piece_x, "  []  ", curses.color_pair(3))
-        self._safe_addstr(blocks_y + 1, t_piece_x, "[][][]", curses.color_pair(3))
-
-        # J-piece (Blue)
-        j_piece_x = center_x + 10
-        self._safe_addstr(blocks_y + 2, j_piece_x, "[]", curses.color_pair(4))
-        self._safe_addstr(blocks_y + 3, j_piece_x, "[][][]", curses.color_pair(4))
-
-        # L-piece (White)
-        l_piece_x = center_x - 12
-        self._safe_addstr(blocks_y + 5, l_piece_x, "    []", curses.color_pair(5))
-        self._safe_addstr(blocks_y + 6, l_piece_x, "[][][]", curses.color_pair(5))
-
-        # S-piece (Green)
-        s_piece_x = center_x
-        self._safe_addstr(blocks_y + 5, s_piece_x, "  [][]", curses.color_pair(6))
-        self._safe_addstr(blocks_y + 6, s_piece_x, "[][]  ", curses.color_pair(6))
-
-        # Z-piece (Red)
-        z_piece_x = center_x + 10
-        self._safe_addstr(blocks_y + 5, z_piece_x, "[][]  ", curses.color_pair(7))
-        self._safe_addstr(blocks_y + 6, z_piece_x, "  [][]", curses.color_pair(7))
-
-        # Draw controls
-        controls_y = blocks_y + 8
-        controls_x = center_x - 20
-        controls = [
-            "Controls:",
-            "←/→/A/D: Move Left/Right",
-            "↓/S: Move Down",
-            "↑/W: Rotate",
-            "Space: Drop",
-            "C: Hold piece",
-            "P: Pause",
-        ]
-
-        for i, line in enumerate(controls):
-            self._safe_addstr(controls_y + i, controls_x, line)
-
-        # Draw press key to start message
-        start_y = controls_y + len(controls) + 2
-        start_text = "Press any key to start..."
-        start_x = center_x - len(start_text) // 2
-        self._safe_addstr(start_y, start_x, start_text, curses.A_BLINK)
-
-        # Display font recommendation
-        font_y = start_y + 2
-        font_text = "For best experience, use a monospaced font like Fira Code or JetBrains Mono"
-        font_x = center_x - len(font_text) // 2
-        self._safe_addstr(font_y, font_x, font_text, curses.color_pair(9))
-
-        self.stdscr.refresh()
-
-        # Wait for keypress
-        self.stdscr.getch()

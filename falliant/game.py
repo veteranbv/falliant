@@ -1,331 +1,493 @@
 """
-Game state management for Falliant
+Game state and rules for Falliant.
+
+Pure logic, no curses. Two rule sets are supported:
+
+- Classic: NES-style (1989). Biased re-roll randomizer, no wall kicks,
+  pieces lock on the gravity tick that grounds them, no hold or hard
+  drop, scoring multiplies by (level + 1).
+- Modern: guideline-style (2006+). 7-bag randomizer, SRS wall kicks,
+  lock delay with move resets, hold, ghost piece, hard drop, T-spins,
+  combos, back-to-back bonuses, scoring multiplies by level.
+
+Timing is real-time: the UI calls update(dt) with elapsed seconds, so
+game speed is independent of the terminal's render rate.
 """
 
 import random
-from typing import Optional
+from typing import List, Optional
 
-from .block import Block
 from .constants import (
-    BASE_FALL_DELAY,
-    BLOCK_SHAPES,
+    BACK_TO_BACK_DENOMINATOR,
+    BACK_TO_BACK_NUMERATOR,
     BOARD_HEIGHT,
     BOARD_WIDTH,
-    DIRECTION_DOWN,
-    DIRECTION_LEFT,
-    DIRECTION_RIGHT,
-    SCORING,
+    CLASSIC_GRAVITY_FRAMES,
+    CLASSIC_LINE_SCORES,
+    COMBO_SCORE,
+    EVENT_DURATION,
+    FRAMERATE,
+    HARD_DROP_SCORE,
+    KICKS_I,
+    KICKS_JLSTZ,
+    LEVEL_RANGE,
+    LINE_CLEAR_DURATION,
+    LOCK_DELAY,
+    LOCK_RESET_LIMIT,
+    MODE_CLASSIC,
+    MODE_MODERN,
+    MODERN_LINE_SCORES,
+    MODERN_SPEED_CAP,
+    PERFECT_CLEAR_SCORE,
+    PIECE_BOX_SIZE,
+    PIECE_I,
+    PIECE_O,
+    PIECE_S,
+    PIECE_T,
+    PIECE_Z,
+    PREVIEW_COUNT,
+    SOFT_DROP_SCORE,
+    TSPIN_MINI_SCORES,
+    TSPIN_SCORES,
 )
+from .piece import Piece
 
 
 class GameState:
-    """Manages the game state"""
+    """One game in progress, under either classic or modern rules."""
 
-    def __init__(self, starting_level: int = 1):
-        self.board = [[0 for _ in range(BOARD_WIDTH)] for _ in range(BOARD_HEIGHT)]
-        self.current_block: Optional[Block] = None
-        self.next_block: Optional[Block] = None
+    def __init__(
+        self,
+        mode: str = MODE_MODERN,
+        starting_level: Optional[int] = None,
+        rng: Optional[random.Random] = None,
+    ):
+        if mode not in (MODE_CLASSIC, MODE_MODERN):
+            raise ValueError(f"unknown mode: {mode!r}")
+        self.mode = mode
+        self.rng = rng if rng is not None else random.Random()
+
+        low, high = LEVEL_RANGE[mode]
+        if starting_level is None:
+            starting_level = low
+        self.starting_level = max(low, min(high, starting_level))
+        self.level = self.starting_level
+
+        self.board = [[0] * BOARD_WIDTH for _ in range(BOARD_HEIGHT)]
         self.score = 0
         self.lines_cleared = 0
-        self.level = starting_level
         self.game_over = False
-        self.hold_block_index = None
-        self.can_hold = True
-        self.fall_delay = max(1, BASE_FALL_DELAY - (self.level - 1) * 2)
-        self.fall_counter = 0
         self.paused = False
 
-        # Initialize first blocks
-        self._spawn_next_block()
-        self._spawn_current_block()
+        # Piece supply
+        self._bag: List[int] = []
+        self._last_kind: Optional[int] = None
+        self.next_queue = [self._next_kind() for _ in range(PREVIEW_COUNT[mode])]
+        self.hold_kind: Optional[int] = None
+        self.can_hold = True
 
-    def _spawn_next_block(self):
-        """Create the next block to fall"""
-        # Randomly select a block type (shape index)
-        shape_index = random.randint(0, len(BLOCK_SHAPES) - 1)
-        # Always start with the first rotation (rotation 0)
-        self.next_block = Block(shape_index, 0, 0, 0)
+        # Timers and per-piece state
+        self.current: Optional[Piece] = None
+        self._gravity_accum = 0.0
+        self._grounded = False
+        self._lock_timer = 0.0
+        self._lock_resets = 0
+        self._last_action_rotation = False
+        self._last_kick_index = 0
 
-    def _spawn_current_block(self):
-        """Move next block to current and create new next block"""
-        if self.next_block is None:
-            self._spawn_next_block()
+        # Line clear animation
+        self.clearing_lines: List[int] = []
+        self.clear_timer = 0.0
 
-        if self.next_block:  # Type check to satisfy linter
-            self.current_block = self.next_block
+        # Clear callouts ("FALLIANT!", "T-SPIN DOUBLE!", ...)
+        self.event: Optional[str] = None
+        self.event_timer = 0.0
 
-            # Center the block horizontally
-            if self.current_block:  # Type check to satisfy linter
-                self.current_block.x = (BOARD_WIDTH - self.current_block.width) // 2
-                self.current_block.y = 0
+        # Modern scoring state
+        self.combo = -1
+        self.back_to_back = False
 
-            # Check if the new block overlaps with existing blocks (game over)
-            if self._check_collision():
-                self.game_over = True
+        self._spawn_from_queue()
 
-            self._spawn_next_block()
-            self.can_hold = True
+    # ------------------------------------------------------------------
+    # Piece supply
 
-    def hold_block(self):
-        """Hold the current block and swap with previously held block"""
-        if not self.can_hold or self.current_block is None:
-            return
+    def _next_kind(self) -> int:
+        if self.mode == MODE_MODERN:
+            # 7-bag: every piece appears once per bag, no droughts
+            if not self._bag:
+                self._bag = list(range(7))
+                self.rng.shuffle(self._bag)
+            return self._bag.pop()
+        # NES randomizer: roll 0-7; 7 or a repeat triggers one re-roll,
+        # which biases against repeats but never rules them out
+        roll = self.rng.randrange(8)
+        if roll == 7 or roll == self._last_kind:
+            roll = self.rng.randrange(7)
+        self._last_kind = roll
+        return roll
 
-        if self.hold_block_index is None:
-            # No block in hold, so store current and get next
-            self.hold_block_index = self.current_block.shape_index
-            self._spawn_current_block()
+    def _spawn_from_queue(self):
+        kind = self.next_queue.pop(0)
+        self.next_queue.append(self._next_kind())
+        self._spawn(kind)
+        self.can_hold = True
+
+    def _spawn(self, kind: int):
+        piece = Piece(kind, 0, (BOARD_WIDTH - PIECE_BOX_SIZE[kind]) // 2, 0)
+        self.current = piece
+        self._gravity_accum = 0.0
+        self._lock_timer = 0.0
+        self._lock_resets = 0
+        self._last_action_rotation = False
+        self._grounded = False
+        if self._collides(piece):
+            self.game_over = True
         else:
-            # Swap current block with held block
-            temp_index = self.current_block.shape_index
+            self._update_grounded()
 
-            # Create new block from hold
-            self.current_block = Block(self.hold_block_index, 0, 0, 0)
+    # ------------------------------------------------------------------
+    # Collision and grounding
 
-            # Center the block horizontally
-            self.current_block.x = (BOARD_WIDTH - self.current_block.width) // 2
-            self.current_block.y = 0
-
-            # Store previous current
-            self.hold_block_index = temp_index
-
-        self.can_hold = False
-
-    def _check_collision(self) -> bool:
-        """Check if current block collides with board boundaries or other blocks"""
-        if self.current_block is None:
-            return False
-
-        shape = self.current_block.shape
-        for y, row in enumerate(shape):
-            for x in range(len(row)):
-                # Look for "[]" in each two characters
-                if x + 1 < len(row) and row[x : x + 2] == "[]":
-                    # Calculate board coordinates (x is divided by 2 since each block cell is two characters)
-                    board_x = self.current_block.x + (x // 2)
-                    board_y = self.current_block.y + y
-
-                    # Check boundaries
-                    if (
-                        board_x < 0
-                        or board_x >= BOARD_WIDTH
-                        or board_y < 0
-                        or board_y >= BOARD_HEIGHT
-                    ):
-                        return True
-
-                    # Check collision with placed blocks
-                    if board_y >= 0 and self.board[board_y][board_x] != 0:
-                        return True
-
+    def _collides(self, piece: Piece) -> bool:
+        for x, y in piece.cells():
+            if x < 0 or x >= BOARD_WIDTH or y < 0 or y >= BOARD_HEIGHT:
+                return True
+            if self.board[y][x]:
+                return True
         return False
 
-    def _rotate_block(self):
-        """Rotate the current block"""
-        if self.current_block is None:
-            return
+    def _update_grounded(self):
+        piece = self.current
+        assert piece is not None
+        piece.y += 1
+        grounded = self._collides(piece)
+        piece.y -= 1
+        if grounded and not self._grounded:
+            self._lock_timer = 0.0
+        self._grounded = grounded
 
-        # Save current position and rotation
-        original_rotation = self.current_block.rotation
-        original_x = self.current_block.x
-        shape_index = self.current_block.shape_index
+    def _after_successful_action(self, moved_down: bool):
+        was_grounded = self._grounded
+        self._update_grounded()
+        if moved_down:
+            self._lock_timer = 0.0
+            self._lock_resets = 0
+        elif was_grounded and self._lock_resets < LOCK_RESET_LIMIT:
+            # Moving or rotating on the ground restarts the lock delay,
+            # a limited number of times so pieces can't float forever
+            self._lock_timer = 0.0
+            self._lock_resets += 1
 
-        # Skip rotation for O-piece (square), as it only has one rotation
-        if shape_index == 1:  # O-piece
-            return
+    def _active(self) -> bool:
+        return (
+            self.current is not None
+            and not self.paused
+            and not self.game_over
+            and not self.clearing_lines
+        )
 
-        # Calculate next rotation
-        max_rotation = len(BLOCK_SHAPES[shape_index]) - 1
-        next_rotation = (original_rotation + 1) % (max_rotation + 1)
-        self.current_block.rotation = next_rotation
+    # ------------------------------------------------------------------
+    # Player actions
 
-        # Wall kick - try to adjust position if rotation causes collision
-        if self._check_collision():
-            # Try moving left
-            self.current_block.x -= 1
-            if self._check_collision():
-                # Try moving right
-                self.current_block.x = original_x + 1
-                if self._check_collision():
-                    # Try moving right more (for I piece)
-                    self.current_block.x = original_x + 2
-                    if self._check_collision():
-                        # Revert to original position and rotation
-                        self.current_block.x = original_x
-                        self.current_block.rotation = original_rotation
-                        return
+    def _try_move(self, dx: int, dy: int) -> bool:
+        piece = self.current
+        assert piece is not None  # callers check _active() first
+        piece.x += dx
+        piece.y += dy
+        if self._collides(piece):
+            piece.x -= dx
+            piece.y -= dy
+            return False
+        self._last_action_rotation = False
+        self._after_successful_action(moved_down=dy > 0)
+        return True
 
-    def _move_block(self, direction: int) -> bool:
-        """Move the current block in the specified direction"""
-        if self.current_block is None:
+    def move_left(self) -> bool:
+        return self._active() and self._try_move(-1, 0)
+
+    def move_right(self) -> bool:
+        return self._active() and self._try_move(1, 0)
+
+    def soft_drop(self) -> bool:
+        if not self._active():
+            return False
+        if self._try_move(0, 1):
+            self.score += SOFT_DROP_SCORE
+            self._gravity_accum = 0.0
+            return True
+        if self.mode == MODE_CLASSIC:
+            # NES: pressing down against the stack locks immediately
+            self._lock_piece()
+        return False
+
+    def hard_drop(self) -> bool:
+        if self.mode != MODE_MODERN or not self._active():
+            return False
+        distance = 0
+        while self._try_move(0, 1):
+            distance += 1
+        self.score += HARD_DROP_SCORE * distance
+        self._lock_piece()
+        return True
+
+    def rotate(self, clockwise: bool = True) -> bool:
+        if not self._active():
+            return False
+        piece = self.current
+        assert piece is not None
+        if piece.kind == PIECE_O:
             return False
 
-        # Save current position
-        original_x = self.current_block.x
-        original_y = self.current_block.y
+        old = piece.rotation
+        if self.mode == MODE_CLASSIC and piece.kind in (PIECE_S, PIECE_Z, PIECE_I):
+            # NES S/Z/I only have two orientations
+            new = 1 - old
+        else:
+            new = (old + (1 if clockwise else 3)) % 4
 
-        # Move block based on direction
-        if direction == DIRECTION_LEFT:
-            self.current_block.x -= 1
-        elif direction == DIRECTION_RIGHT:
-            self.current_block.x += 1
-        elif direction == DIRECTION_DOWN:
-            self.current_block.y += 1
+        kicks: tuple
+        if self.mode == MODE_CLASSIC:
+            kicks = ((0, 0),)  # NES has no wall kicks
+        else:
+            table = KICKS_I if piece.kind == PIECE_I else KICKS_JLSTZ
+            kicks = table[(old, new)]
 
-        # Check for collision, revert if needed
-        if self._check_collision():
-            self.current_block.x = original_x
-            self.current_block.y = original_y
+        for index, (dx, dy) in enumerate(kicks):
+            piece.rotation = new
+            piece.x += dx
+            piece.y += dy
+            if not self._collides(piece):
+                self._last_action_rotation = True
+                self._last_kick_index = index
+                self._after_successful_action(moved_down=False)
+                return True
+            piece.x -= dx
+            piece.y -= dy
+            piece.rotation = old
+        return False
 
-            # If moving down caused collision, place block
-            if direction == DIRECTION_DOWN:
-                self._place_block()
-                return True  # Block was placed
-
-            return False  # Movement was blocked
-
-        return True  # Movement succeeded
-
-    def _place_block(self):
-        """Place the current block onto the board"""
-        if self.current_block is None:
-            return
-
-        # Store the current block for reference before it's replaced
-        placed_block = self.current_block
-
-        # Transfer block to board
-        shape = placed_block.shape
-        # Color pair is shape_index + 1 because color pairs start at 1
-        color_pair = placed_block.shape_index + 1
-
-        for y, row in enumerate(shape):
-            for x in range(len(row)):
-                # Look for "[]" in each two characters
-                if x + 1 < len(row) and row[x : x + 2] == "[]":
-                    # Calculate board coordinates (x is divided by 2 since each block cell is two characters)
-                    board_x = placed_block.x + (x // 2)
-                    board_y = placed_block.y + y
-
-                    if 0 <= board_y < BOARD_HEIGHT and 0 <= board_x < BOARD_WIDTH:
-                        self.board[board_y][board_x] = color_pair
-
-        # Check for completed lines and spawn new block
-        self._check_lines()
-        self._spawn_current_block()
-
-    def _check_lines(self):
-        """Check for completed lines and remove them"""
-        lines_cleared = 0
-        y = BOARD_HEIGHT - 1
-
-        while y >= 0:
-            is_line_complete = True
-
-            # Check if line is complete
-            for x in range(BOARD_WIDTH):
-                if self.board[y][x] == 0:
-                    is_line_complete = False
-                    break
-
-            if is_line_complete:
-                # Move all lines above this one down
-                for y2 in range(y, 0, -1):
-                    for x in range(BOARD_WIDTH):
-                        self.board[y2][x] = self.board[y2 - 1][x]
-
-                # Clear top line
-                for x in range(BOARD_WIDTH):
-                    self.board[0][x] = 0
-
-                lines_cleared += 1
-            else:
-                y -= 1
-
-        # Update score and level
-        if lines_cleared > 0:
-            # Score based on number of lines cleared
-            if lines_cleared in SCORING:
-                self.score += SCORING[lines_cleared] * self.level
-
-            self.lines_cleared += lines_cleared
-
-            # Level up every 10 lines
-            new_level = self.lines_cleared // 10 + 1
-            if new_level > self.level:
-                self.level = new_level
-                self.fall_delay = max(1, BASE_FALL_DELAY - (self.level - 1) * 2)
-
-    def drop_block(self):
-        """Drop the block to the bottom"""
-        if self.current_block is None or self.paused or self.game_over:
-            return False  # Drop failed
-
-        # Remember starting position
-        start_y = self.current_block.y
-
-        # Keep moving down until one position before collision
-        drop_count = 0
-        last_valid_y = self.current_block.y
-
-        while True:
-            # Try moving down one more position
-            self.current_block.y += 1
-
-            # Check if this position is valid
-            if self._check_collision():
-                # If collision, go back to the last valid position
-                self.current_block.y = last_valid_y
-                break
-            else:
-                # No collision, update last valid position
-                last_valid_y = self.current_block.y
-
-            drop_count += 1
-            # Limit the maximum drops to prevent infinite loops
-            if drop_count > BOARD_HEIGHT * 2:
-                break
-
-        # Return whether the block moved at all
-        moved = last_valid_y > start_y
-
-        # If the block moved, trigger automatic placement
-        if moved:
-            # We need to place the block manually here
-            self._place_block()
-
-        return moved
-
-    def update(self):
-        """Update game state for one frame"""
-        if self.paused or self.game_over or self.current_block is None:
-            return
-
-        self.fall_counter += 1
-        if self.fall_counter >= self.fall_delay:
-            self.fall_counter = 0
-            self._move_block(DIRECTION_DOWN)
-
-    def move_left(self):
-        """Move the current block left"""
-        if not self.paused and not self.game_over:
-            self._move_block(DIRECTION_LEFT)
-
-    def move_right(self):
-        """Move the current block right"""
-        if not self.paused and not self.game_over:
-            self._move_block(DIRECTION_RIGHT)
-
-    def move_down(self):
-        """Move the current block down"""
-        if not self.paused and not self.game_over:
-            self._move_block(DIRECTION_DOWN)
-
-    def rotate(self):
-        """Rotate the current block"""
-        if not self.paused and not self.game_over:
-            self._rotate_block()
+    def hold(self) -> bool:
+        if self.mode != MODE_MODERN or not self._active() or not self.can_hold:
+            return False
+        assert self.current is not None
+        kind = self.current.kind
+        if self.hold_kind is None:
+            self.hold_kind = kind
+            self._spawn_from_queue()
+        else:
+            swapped = self.hold_kind
+            self.hold_kind = kind
+            self._spawn(swapped)
+        self.can_hold = False
+        return True
 
     def toggle_pause(self):
-        """Toggle game pause state"""
-        self.paused = not self.paused
+        if not self.game_over:
+            self.paused = not self.paused
+
+    # ------------------------------------------------------------------
+    # Time step
+
+    def _seconds_per_row(self) -> float:
+        if self.mode == MODE_CLASSIC:
+            frames = CLASSIC_GRAVITY_FRAMES.get(self.level)
+            if frames is None:
+                frames = 2 if self.level < 29 else 1
+            return frames / FRAMERATE
+        speed_level = min(self.level, MODERN_SPEED_CAP)
+        return (0.8 - (speed_level - 1) * 0.007) ** (speed_level - 1)
+
+    def update(self, dt: float):
+        """Advance the game by dt seconds of real time."""
+        if self.paused or self.game_over:
+            return
+
+        if self.event_timer > 0:
+            self.event_timer = max(0.0, self.event_timer - dt)
+
+        if self.clearing_lines:
+            self.clear_timer -= dt
+            if self.clear_timer <= 0:
+                self._finish_clear()
+            return
+
+        if self.current is None:
+            return
+
+        self._update_grounded()
+        if self._grounded and self.mode == MODE_MODERN:
+            # Lock delay: the piece rests until the timer expires
+            self._gravity_accum = 0.0
+            self._lock_timer += dt
+            if self._lock_timer >= LOCK_DELAY:
+                self._lock_piece()
+            return
+
+        self._gravity_accum += dt
+        seconds_per_row = self._seconds_per_row()
+        while self._gravity_accum >= seconds_per_row:
+            self._gravity_accum -= seconds_per_row
+            if not self._try_move(0, 1):
+                if self.mode == MODE_CLASSIC:
+                    self._lock_piece()
+                break
+            if self.current is None or self.clearing_lines:
+                break
+
+    # ------------------------------------------------------------------
+    # Locking, clearing, scoring
+
+    def _lock_piece(self):
+        piece = self.current
+        assert piece is not None
+        tspin = None
+        if (
+            self.mode == MODE_MODERN
+            and piece.kind == PIECE_T
+            and self._last_action_rotation
+        ):
+            tspin = self._detect_tspin(piece)
+
+        for x, y in piece.cells():
+            if 0 <= y < BOARD_HEIGHT and 0 <= x < BOARD_WIDTH:
+                self.board[y][x] = piece.kind + 1
+        self.current = None
+
+        full_rows = [y for y in range(BOARD_HEIGHT) if all(self.board[y])]
+        if full_rows:
+            self._score_clear(len(full_rows), tspin)
+            self.clearing_lines = full_rows
+            self.clear_timer = LINE_CLEAR_DURATION
+            return
+
+        if self.mode == MODE_MODERN:
+            self.combo = -1
+            if tspin:
+                table = TSPIN_MINI_SCORES if tspin == "mini" else TSPIN_SCORES
+                self.score += table[0] * self.level
+                prefix = "MINI " if tspin == "mini" else ""
+                self._set_event(f"{prefix}T-SPIN!")
+        self._spawn_from_queue()
+
+    def _detect_tspin(self, piece: Piece) -> Optional[str]:
+        """3-corner rule: a T locked by rotation with 3+ occupied corners.
+
+        Full spin if both corners on the pointing side are occupied, or
+        if the rotation used the last SRS kick (the classic TST setup).
+        Otherwise it's a mini.
+        """
+
+        def occupied(x: int, y: int) -> bool:
+            if x < 0 or x >= BOARD_WIDTH or y < 0 or y >= BOARD_HEIGHT:
+                return True
+            return self.board[y][x] != 0
+
+        corners = [(0, 0), (2, 0), (0, 2), (2, 2)]
+        count = sum(occupied(piece.x + cx, piece.y + cy) for cx, cy in corners)
+        if count < 3:
+            return None
+        if self._last_kick_index == 4:
+            return "full"
+        front = {
+            0: ((0, 0), (2, 0)),
+            1: ((2, 0), (2, 2)),
+            2: ((0, 2), (2, 2)),
+            3: ((0, 0), (0, 2)),
+        }[piece.rotation]
+        if all(occupied(piece.x + cx, piece.y + cy) for cx, cy in front):
+            return "full"
+        return "mini"
+
+    def _score_clear(self, lines: int, tspin: Optional[str]):
+        if tspin == "mini" and lines >= 3:
+            tspin = "full"  # a mini triple is not possible; treat as full
+
+        if self.mode == MODE_CLASSIC:
+            factor = self.level + 1
+            points = CLASSIC_LINE_SCORES[lines] * factor
+        else:
+            factor = self.level
+            if tspin:
+                table = TSPIN_MINI_SCORES if tspin == "mini" else TSPIN_SCORES
+                points = table[lines] * factor
+            else:
+                points = MODERN_LINE_SCORES[lines] * factor
+
+        b2b_applied = False
+        if self.mode == MODE_MODERN:
+            difficult = lines == 4 or tspin is not None
+            if difficult and self.back_to_back:
+                points = points * BACK_TO_BACK_NUMERATOR // BACK_TO_BACK_DENOMINATOR
+                b2b_applied = True
+            self.back_to_back = difficult
+            self.combo += 1
+            if self.combo >= 1:
+                points += COMBO_SCORE * self.combo * self.level
+
+        self.score += points
+        self.lines_cleared += lines
+        self._update_level()
+
+        text = None
+        if tspin:
+            names = {1: "SINGLE", 2: "DOUBLE", 3: "TRIPLE"}
+            prefix = "MINI " if tspin == "mini" else ""
+            text = f"{prefix}T-SPIN {names[lines]}!"
+        elif lines == 4:
+            text = "FALLIANT!"
+        if text and b2b_applied:
+            text = f"B2B {text}"
+        if text is None and self.mode == MODE_MODERN and self.combo >= 2:
+            text = f"COMBO x{self.combo}"
+        if text:
+            self._set_event(text)
+
+    def _finish_clear(self):
+        cleared = set(self.clearing_lines)
+        remaining = [row for y, row in enumerate(self.board) if y not in cleared]
+        new_rows = [[0] * BOARD_WIDTH for _ in range(len(cleared))]
+        self.board = new_rows + remaining
+        self.clearing_lines = []
+        self.clear_timer = 0.0
+        if self.mode == MODE_MODERN and all(
+            cell == 0 for row in self.board for cell in row
+        ):
+            self.score += PERFECT_CLEAR_SCORE * self.level
+            self._set_event("PERFECT CLEAR!")
+        self._spawn_from_queue()
+
+    def _update_level(self):
+        if self.mode == MODE_CLASSIC:
+            # NES rule: the first level-up needs more lines when starting
+            # high, then it's one level per 10 lines
+            first = min(
+                self.starting_level * 10 + 10,
+                max(100, self.starting_level * 10 - 50),
+            )
+            if self.lines_cleared >= first:
+                self.level = self.starting_level + 1 + (self.lines_cleared - first) // 10
+        else:
+            self.level = self.starting_level + self.lines_cleared // 10
+
+    def _set_event(self, text: str):
+        self.event = text
+        self.event_timer = EVENT_DURATION
+
+    # ------------------------------------------------------------------
+    # Rendering support
+
+    def ghost_cells(self) -> list:
+        """Where the current piece would land (modern mode only)."""
+        if self.mode != MODE_MODERN or self.current is None:
+            return []
+        piece = self.current
+        start_y = piece.y
+        while True:
+            piece.y += 1
+            if self._collides(piece):
+                piece.y -= 1
+                break
+        cells = piece.cells()
+        piece.y = start_y
+        return cells

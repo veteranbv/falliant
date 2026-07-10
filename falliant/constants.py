@@ -1,88 +1,150 @@
 """
-Constants for the Falliant game
+Constants and data tables for Falliant.
+
+Pure data only. No curses imports here, so the game logic stays testable
+without a terminal. Piece cells are (x, y) offsets within each piece's
+bounding box, with y increasing downward to match board indexing.
 """
 
-import curses
-
-# Game name
 GAME_NAME = "Falliant"
 
-# Game constants
 BOARD_WIDTH = 10
 BOARD_HEIGHT = 20
-FRAMERATE = 60  # Frames per second
-BASE_FALL_DELAY = 20  # Frames between block falls at level 1
+FRAMERATE = 60
 
-# Block shapes - using [ ] for each cell, with consistent spacing
-BLOCK_SHAPES = [
-    # I-piece (Cyan) - Index 0
-    [
-        ["[][][][]"],  # Rotation 1 - horizontal
-        [
-            "[]",
-            "[]",
-            "[]",
-            "[]",
-        ],  # Rotation 2 - vertical
-    ],
-    # O-piece (Yellow) - Index 1
-    [["[][]", "[][]"]],  # Only rotation
-    # T-piece (Purple/Magenta) - Index 2
-    [
-        ["  []  ", "[][][]"],  # Rotation 1 - pointing up
-        ["[]    ", "[][]  ", "[]    "],  # Rotation 2 - pointing right
-        ["[][][]", "  []  "],  # Rotation 3 - pointing down
-        ["  []  ", "[][]  ", "  []  "],  # Rotation 4 - pointing left
-    ],
-    # J-piece (Blue) - Index 3
-    [
-        ["[]    ", "[][][]"],  # Rotation 1
-        ["[][]  ", "[]    ", "[]    "],  # Rotation 2
-        ["[][][]", "    []"],  # Rotation 3
-        ["  []  ", "  []  ", "[][]  "],  # Rotation 4
-    ],
-    # L-piece (Orange) - Index 4
-    [
-        ["    []", "[][][]"],  # Rotation 1
-        ["[]    ", "[]    ", "[][]  "],  # Rotation 2
-        ["[][][]", "[]    "],  # Rotation 3
-        ["[][]  ", "  []  ", "  []  "],  # Rotation 4
-    ],
-    # S-piece (Green) - Index 5
-    [
-        ["  [][]", "[][]  "],  # Rotation 1
-        ["[]    ", "[][]  ", "  []  "],  # Rotation 2
-    ],
-    # Z-piece (Red) - Index 6
-    [
-        ["[][]  ", "  [][]"],  # Rotation 1
-        ["  []  ", "[][]  ", "[]    "],  # Rotation 2
-    ],
-]
+# Game modes
+MODE_CLASSIC = "classic"  # NES-style rules (1989)
+MODE_MODERN = "modern"  # Guideline-style rules (2006+)
 
-# Block colors using curses constants
-BLOCK_COLORS = [
-    curses.COLOR_CYAN,  # I-piece
-    curses.COLOR_YELLOW,  # O-piece
-    curses.COLOR_MAGENTA,  # T-piece
-    curses.COLOR_BLUE,  # J-piece
-    curses.COLOR_WHITE,  # L-piece - Using WHITE to distinguish from Z-piece
-    curses.COLOR_GREEN,  # S-piece
-    curses.COLOR_RED,  # Z-piece
-]
-
-# Direction constants
-DIRECTION_DOWN = 0
-DIRECTION_RIGHT = 1
-DIRECTION_LEFT = 2
-
-# File to store high scores
-HIGH_SCORES_FILE = "falliant_high_scores.json"
-
-# Scoring constants
-SCORING = {
-    1: 40,  # 1 line: 40 × level
-    2: 100,  # 2 lines: 100 × level
-    3: 300,  # 3 lines: 300 × level
-    4: 1200,  # 4 lines: 1200 × level (Falliant!)
+# Starting level ranges per mode: (minimum, maximum)
+LEVEL_RANGE = {
+    MODE_CLASSIC: (0, 19),
+    MODE_MODERN: (1, 15),
 }
+
+# Modern gravity stops speeding up past this level (the counter keeps going)
+MODERN_SPEED_CAP = 15
+
+# How many upcoming pieces are shown
+PREVIEW_COUNT = {
+    MODE_CLASSIC: 1,
+    MODE_MODERN: 3,
+}
+
+# Piece kinds. The index doubles as the board cell value (offset by +1)
+# and the renderer's color pair id (also offset by +1).
+PIECE_I, PIECE_O, PIECE_T, PIECE_J, PIECE_L, PIECE_S, PIECE_Z = range(7)
+PIECE_NAMES = "IOTJLSZ"
+
+# Bounding box width per kind, used to center pieces at spawn
+PIECE_BOX_SIZE = (4, 2, 3, 3, 3, 3, 3)
+
+# SRS rotation states: 4 states per kind, each a tuple of (x, y) cells.
+# State 0 is the spawn orientation; states advance clockwise.
+PIECE_CELLS = (
+    # I
+    (
+        ((0, 1), (1, 1), (2, 1), (3, 1)),
+        ((2, 0), (2, 1), (2, 2), (2, 3)),
+        ((0, 2), (1, 2), (2, 2), (3, 2)),
+        ((1, 0), (1, 1), (1, 2), (1, 3)),
+    ),
+    # O (all states identical)
+    (
+        ((0, 0), (1, 0), (0, 1), (1, 1)),
+        ((0, 0), (1, 0), (0, 1), (1, 1)),
+        ((0, 0), (1, 0), (0, 1), (1, 1)),
+        ((0, 0), (1, 0), (0, 1), (1, 1)),
+    ),
+    # T
+    (
+        ((1, 0), (0, 1), (1, 1), (2, 1)),
+        ((1, 0), (1, 1), (2, 1), (1, 2)),
+        ((0, 1), (1, 1), (2, 1), (1, 2)),
+        ((1, 0), (0, 1), (1, 1), (1, 2)),
+    ),
+    # J
+    (
+        ((0, 0), (0, 1), (1, 1), (2, 1)),
+        ((1, 0), (2, 0), (1, 1), (1, 2)),
+        ((0, 1), (1, 1), (2, 1), (2, 2)),
+        ((1, 0), (1, 1), (0, 2), (1, 2)),
+    ),
+    # L
+    (
+        ((2, 0), (0, 1), (1, 1), (2, 1)),
+        ((1, 0), (1, 1), (1, 2), (2, 2)),
+        ((0, 1), (1, 1), (2, 1), (0, 2)),
+        ((0, 0), (1, 0), (1, 1), (1, 2)),
+    ),
+    # S
+    (
+        ((1, 0), (2, 0), (0, 1), (1, 1)),
+        ((1, 0), (1, 1), (2, 1), (2, 2)),
+        ((1, 1), (2, 1), (0, 2), (1, 2)),
+        ((0, 0), (0, 1), (1, 1), (1, 2)),
+    ),
+    # Z
+    (
+        ((0, 0), (1, 0), (1, 1), (2, 1)),
+        ((2, 0), (1, 1), (2, 1), (1, 2)),
+        ((0, 1), (1, 1), (1, 2), (2, 2)),
+        ((1, 0), (0, 1), (1, 1), (0, 2)),
+    ),
+)
+
+# SRS wall kick offsets, keyed by (from_state, to_state). Values are
+# (dx, dy) with y increasing downward (the guideline tables use y-up,
+# so their y values are negated here). The first kick is always (0, 0).
+KICKS_JLSTZ = {
+    (0, 1): ((0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)),
+    (1, 0): ((0, 0), (1, 0), (1, 1), (0, -2), (1, -2)),
+    (1, 2): ((0, 0), (1, 0), (1, 1), (0, -2), (1, -2)),
+    (2, 1): ((0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)),
+    (2, 3): ((0, 0), (1, 0), (1, -1), (0, 2), (1, 2)),
+    (3, 2): ((0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)),
+    (3, 0): ((0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)),
+    (0, 3): ((0, 0), (1, 0), (1, -1), (0, 2), (1, 2)),
+}
+
+KICKS_I = {
+    (0, 1): ((0, 0), (-2, 0), (1, 0), (-2, 1), (1, -2)),
+    (1, 0): ((0, 0), (2, 0), (-1, 0), (2, -1), (-1, 2)),
+    (1, 2): ((0, 0), (-1, 0), (2, 0), (-1, -2), (2, 1)),
+    (2, 1): ((0, 0), (1, 0), (-2, 0), (1, 2), (-2, -1)),
+    (2, 3): ((0, 0), (2, 0), (-1, 0), (2, -1), (-1, 2)),
+    (3, 2): ((0, 0), (-2, 0), (1, 0), (-2, 1), (1, -2)),
+    (3, 0): ((0, 0), (1, 0), (-2, 0), (1, 2), (-2, -1)),
+    (0, 3): ((0, 0), (-1, 0), (2, 0), (-1, -2), (2, 1)),
+}
+
+# Classic gravity: frames per row at 60 fps, by level (NES table).
+# Levels 19-28 run at 2 frames, 29+ at 1 frame (the kill screen).
+CLASSIC_GRAVITY_FRAMES = {
+    0: 48, 1: 43, 2: 38, 3: 33, 4: 28, 5: 23, 6: 18, 7: 13, 8: 8,
+    9: 6, 10: 5, 11: 5, 12: 5, 13: 4, 14: 4, 15: 4, 16: 3, 17: 3, 18: 3,
+}
+
+# Scoring. Classic multiplies by (level + 1), matching NES exactly.
+# Modern multiplies by level, matching the guideline standard.
+CLASSIC_LINE_SCORES = {1: 40, 2: 100, 3: 300, 4: 1200}
+MODERN_LINE_SCORES = {1: 100, 2: 300, 3: 500, 4: 800}
+
+# T-spin scores by lines cleared (modern only), also x level
+TSPIN_SCORES = {0: 400, 1: 800, 2: 1200, 3: 1600}
+TSPIN_MINI_SCORES = {0: 100, 1: 200, 2: 400}
+
+BACK_TO_BACK_NUMERATOR = 3  # back-to-back bonus is x1.5, kept as integer math
+BACK_TO_BACK_DENOMINATOR = 2
+COMBO_SCORE = 50  # x combo count x level
+PERFECT_CLEAR_SCORE = 800  # x level
+
+SOFT_DROP_SCORE = 1  # per cell
+HARD_DROP_SCORE = 2  # per cell, modern only
+
+# Timing (seconds)
+LOCK_DELAY = 0.5  # modern: grace period after a piece lands
+LOCK_RESET_LIMIT = 15  # modern: max moves/rotations that restart the delay
+LINE_CLEAR_DURATION = 0.45  # flash animation before rows collapse
+EVENT_DURATION = 2.0  # how long clear callouts stay on screen
+HARD_DROP_COOLDOWN = 0.25  # ignore repeated hard drops (held spacebar)

@@ -1,458 +1,329 @@
 """
-UI module for Falliant
-Handles user input and game state control
+UI for Falliant: input handling, screen state machine, and the frame loop.
+
+Input is fully drained every frame so fast play never loses keystrokes,
+and the game clock uses monotonic time so speed is identical on every
+terminal regardless of render cost.
 """
 
 import curses
-import json
-import os
 import time
-from typing import Dict, List, Optional
+from typing import List, Optional
 
-from .constants import FRAMERATE, HIGH_SCORES_FILE
+from .constants import (
+    FRAMERATE,
+    HARD_DROP_COOLDOWN,
+    LEVEL_RANGE,
+    MODE_CLASSIC,
+    MODE_MODERN,
+)
 from .game import GameState
 from .renderer import GameRenderer
+from .scores import HighScores
 
-# Game states
-STATE_MENU = 0
-STATE_GAME = 1
-STATE_LEVEL_SELECT = 2
-STATE_HIGH_SCORES = 3
-STATE_CONFIRM_QUIT = 4
-STATE_ENTER_INITIALS = 5  # New state for entering initials
+STATE_MENU, STATE_GAME, STATE_HIGH_SCORES, STATE_CONFIRM_QUIT, STATE_ENTER_INITIALS = range(5)
+
+MENU_START, MENU_MODE, MENU_LEVEL, MENU_SCORES, MENU_QUIT = range(5)
+MENU_ITEM_COUNT = 5
+
+ENTER_KEYS = (10, 13, curses.KEY_ENTER)
+KEY_ESC = 27
+MAX_KEYS_PER_FRAME = 16
 
 
 class GameUI:
-    """Handles user interface and input for the game"""
+    """Runs the game loop and routes input to the active screen."""
 
     def __init__(self, stdscr):
-        """Initialize the UI with the curses screen"""
         self.stdscr = stdscr
+        curses.curs_set(0)
+        stdscr.nodelay(True)
+        stdscr.keypad(True)
 
-        # Set up curses
-        curses.curs_set(0)  # Hide cursor
-        self.stdscr.nodelay(True)  # Non-blocking input
-        self.stdscr.timeout(0)  # No delay
-
-        # Enable keypad for special keys (like arrows)
-        self.stdscr.keypad(True)
-
-        # Initialize game state variables
-        self.game_state: Optional[GameState] = None
         self.renderer = GameRenderer(stdscr)
-        self.current_ui_state = STATE_MENU
+        self.scores = HighScores()
+        self.state = STATE_MENU
         self.running = True
-        self.selected_menu_option = 0
-        self.selected_level = 1
-        self.max_level = 10
-        self.selected_high_score_index = 0
-        self.confirm_quit_selected = 0
-        self.high_scores = self._load_high_scores()
 
-        # Variables for entering initials
-        self.new_high_score = False
-        self.current_initials = ["A", "A", "A"]  # Default initials
-        self.initial_index = 0  # Current position in initials
-        self.pending_score = 0
-        self.pending_level = 0
-        self.pending_lines = 0
+        self.game: Optional[GameState] = None
+        self.game_over_qualifies = False
+        self._last_hard_drop = 0.0
 
-        # Frame timing
-        self.frame_time = 1.0 / FRAMERATE
+        self.menu_index = MENU_START
+        self.mode = MODE_MODERN
+        self.level = LEVEL_RANGE[MODE_MODERN][0]
+        self.scores_mode = MODE_MODERN
 
-        # Store special key codes for clearer handling
-        self.KEY_SPACE = 32  # Space bar key code (ASCII)
-        self.KEY_UP = curses.KEY_UP
-        self.KEY_DOWN = curses.KEY_DOWN
-        self.KEY_LEFT = curses.KEY_LEFT
-        self.KEY_RIGHT = curses.KEY_RIGHT
-        self.KEY_ENTER = 10  # Enter key code
-        self.KEY_ESC = 27  # Escape key code
+        self.confirm_quit_yes = False
 
-        # For debugging - last key pressed
-        self.last_key = 0
+        self.initials = ["A", "A", "A"]
+        self.initial_index = 0
+        self.pending: Optional[dict] = None
 
-        # Add a drop debounce flag to prevent multiple drops
-        self.drop_debounce = False
-        self.last_drop_time = 0
+    # ------------------------------------------------------------------
+    # Input plumbing
 
-        # Show intro screen at startup
-        self.show_intro_screen()
+    def _read_keys(self) -> List[int]:
+        """Drain all pending input for this frame."""
+        keys: List[int] = []
+        while len(keys) < MAX_KEYS_PER_FRAME:
+            key = self.stdscr.getch()
+            if key == -1:
+                break
+            if key == curses.KEY_RESIZE:
+                self.renderer.resize()
+                continue
+            keys.append(key)
+        return keys
 
-    def _load_high_scores(self) -> List[Dict]:
-        """Load high scores from file"""
-        if os.path.exists(HIGH_SCORES_FILE):
-            try:
-                with open(HIGH_SCORES_FILE, "r") as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError):
-                pass
+    @staticmethod
+    def _is(key: int, *chars: str) -> bool:
+        return any(key in (ord(c.lower()), ord(c.upper())) for c in chars)
 
-        return []
+    # ------------------------------------------------------------------
+    # Menu
 
-    def _save_high_scores(self):
-        """Save high scores to file"""
-        try:
-            with open(HIGH_SCORES_FILE, "w") as f:
-                json.dump(self.high_scores, f)
-        except IOError:
-            pass  # Silently fail if can't write
-
-    def _add_high_score(self, score: int, level: int, lines: int):
-        """Check if score qualifies for high score and set up initials entry if it does"""
-        # Check if score qualifies for top 10
-        if len(self.high_scores) < 10 or score > self.high_scores[-1]["score"]:
-            # Set up for entering initials
-            self.pending_score = score
-            self.pending_level = level
-            self.pending_lines = lines
-            self.current_initials = ["A", "A", "A"]
-            self.initial_index = 0
-            self.new_high_score = True
-            self.current_ui_state = STATE_ENTER_INITIALS
-            # Switch to blocking input for initials entry
-            self.stdscr.nodelay(False)
-            return True
-        return False
-
-    def _save_high_score(self):
-        """Save the high score with initials to the list"""
-        # Get the initials as a string
-        initials = "".join(self.current_initials)
-
-        # Add to list
-        self.high_scores.append(
-            {
-                "initials": initials,
-                "score": self.pending_score,
-                "level": self.pending_level,
-                "lines": self.pending_lines,
-                "date": time.strftime("%Y-%m-%d %H:%M"),
-            }
-        )
-
-        # Sort by score (descending)
-        self.high_scores = sorted(
-            self.high_scores, key=lambda x: x["score"], reverse=True
-        )
-
-        # Keep only top 10
-        if len(self.high_scores) > 10:
-            self.high_scores = self.high_scores[:10]
-
-        # Save to file
-        self._save_high_scores()
-
-        # Reset
-        self.new_high_score = False
-
-    def _handle_initials_input(self):
-        """Handle input when entering initials for high score"""
-        key = self.stdscr.getch()
-
-        if key != -1:
-            self.last_key = key
-
-        # Handle letter selection (up/down)
-        if key == self.KEY_UP or key == ord("w") or key == ord("W"):
-            # Move to next letter (A->B->C->...->Y->Z->A)
-            current = ord(self.current_initials[self.initial_index])
-            next_letter = chr(((current - ord("A") + 1) % 26) + ord("A"))
-            self.current_initials[self.initial_index] = next_letter
-
-        elif key == self.KEY_DOWN or key == ord("s") or key == ord("S"):
-            # Move to previous letter (Z->Y->X->...->B->A->Z)
-            current = ord(self.current_initials[self.initial_index])
-            prev_letter = chr(((current - ord("A") - 1) % 26) + ord("A"))
-            self.current_initials[self.initial_index] = prev_letter
-
-        # Handle moving between positions (left/right)
-        elif key == self.KEY_LEFT or key == ord("a") or key == ord("A"):
-            self.initial_index = (self.initial_index - 1) % 3
-
-        elif key == self.KEY_RIGHT or key == ord("d") or key == ord("D"):
-            self.initial_index = (self.initial_index + 1) % 3
-
-        # Confirm initials with Enter
-        elif key == self.KEY_ENTER or key == ord("\n"):
-            self._save_high_score()
-            self.current_ui_state = STATE_HIGH_SCORES
-            self.selected_high_score_index = 0
-            # Restore non-blocking input
-            self.stdscr.nodelay(True)
-
-        # Cancel with Escape
-        elif key == self.KEY_ESC:
-            self.new_high_score = False
-            self.current_ui_state = STATE_MENU
-            # Restore non-blocking input
-            self.stdscr.nodelay(True)
-
-    def _handle_game_input(self):
-        """Handle input during gameplay"""
-        if self.game_state is None:
-            return
-
-        key = self.stdscr.getch()
-        current_time = time.time()
-
-        # Store last key for debugging
-        if key != -1:
-            self.last_key = key
-
-        # If game is over, handle game over input
-        if self.game_state.game_over:
-            if key != -1:  # Any key pressed
-                # If it's a high score, proceed to enter initials
-                if self.new_high_score:
-                    # We're already set to show initials screen
-                    return
-                # Otherwise return to menu
-                self.current_ui_state = STATE_MENU
-            return
-
-        # Reset drop debounce if space is not being pressed and enough time has passed
-        if (
-            key != self.KEY_SPACE
-            and key != ord(" ")
-            and current_time - self.last_drop_time > 0.3
-        ):
-            self.drop_debounce = False
-
-        # Handle special keys
-        if key == self.KEY_LEFT:
-            self.game_state.move_left()
-        elif key == self.KEY_RIGHT:
-            self.game_state.move_right()
-        elif key == self.KEY_DOWN:
-            self.game_state.move_down()
-        elif key == self.KEY_UP:
-            self.game_state.rotate()
-        elif (key == self.KEY_SPACE or key == ord(" ")) and not self.drop_debounce:
-            # Only drop if not currently in debounce period
-            drop_result = self.game_state.drop_block()
-
-            # Always activate debounce after drop, successful or not
-            self.drop_debounce = True
-            self.last_drop_time = current_time
-
-            # Since drop immediately spawns a new piece, we need to clear pending input
-            # to prevent the new piece from receiving the same input
-            if drop_result:
-                curses.flushinp()
-        # Allow w key as alternative for rotate
-        elif key == ord("w") or key == ord("W"):
-            self.game_state.rotate()
-        # Allow a/d as alternatives for left/right
-        elif key == ord("a") or key == ord("A"):
-            self.game_state.move_left()
-        elif key == ord("d") or key == ord("D"):
-            self.game_state.move_right()
-        elif key == ord("s") or key == ord("S"):
-            self.game_state.move_down()
-        elif key == ord("c") or key == ord("C"):
-            self.game_state.hold_block()
-        elif key == ord("p") or key == ord("P"):
-            self.game_state.toggle_pause()
-        elif key == ord("q") or key == ord("Q"):
-            self.current_ui_state = STATE_CONFIRM_QUIT
-            self.confirm_quit_selected = 0
-
-    def _handle_menu_input(self):
-        """Handle input in the main menu"""
-        key = self.stdscr.getch()
-
-        if key != -1:
-            self.last_key = key
-
-        if key == self.KEY_UP or key == ord("w") or key == ord("W"):
-            self.selected_menu_option = (self.selected_menu_option - 1) % 4
-        elif key == self.KEY_DOWN or key == ord("s") or key == ord("S"):
-            self.selected_menu_option = (self.selected_menu_option + 1) % 4
-        elif key == self.KEY_ENTER or key == ord("\n"):  # Enter key
-            if self.selected_menu_option == 0:  # Start Game
-                self.game_state = GameState(self.selected_level)
-                self.current_ui_state = STATE_GAME
-            elif self.selected_menu_option == 1:  # Level Select
-                self.current_ui_state = STATE_LEVEL_SELECT
-            elif self.selected_menu_option == 2:  # High Scores
-                self.current_ui_state = STATE_HIGH_SCORES
-                self.selected_high_score_index = 0
-            elif self.selected_menu_option == 3:  # Quit
+    def _handle_menu(self, keys: List[int]):
+        for key in keys:
+            if key == curses.KEY_UP or self._is(key, "w"):
+                self.menu_index = (self.menu_index - 1) % MENU_ITEM_COUNT
+            elif key == curses.KEY_DOWN or self._is(key, "s"):
+                self.menu_index = (self.menu_index + 1) % MENU_ITEM_COUNT
+            elif key == curses.KEY_LEFT or self._is(key, "a"):
+                self._adjust_menu(-1)
+            elif key == curses.KEY_RIGHT or self._is(key, "d"):
+                self._adjust_menu(1)
+            elif key in ENTER_KEYS:
+                self._select_menu()
+            elif self._is(key, "q"):
                 self.running = False
 
-    def _handle_level_select_input(self):
-        """Handle input in the level select screen"""
-        key = self.stdscr.getch()
+    def _adjust_menu(self, delta: int):
+        if self.menu_index == MENU_MODE:
+            self._toggle_mode()
+        elif self.menu_index == MENU_LEVEL:
+            low, high = LEVEL_RANGE[self.mode]
+            self.level = max(low, min(high, self.level + delta))
 
-        if key != -1:
-            self.last_key = key
+    def _toggle_mode(self):
+        self.mode = MODE_CLASSIC if self.mode == MODE_MODERN else MODE_MODERN
+        low, high = LEVEL_RANGE[self.mode]
+        self.level = max(low, min(high, self.level))
 
-        if key == self.KEY_UP or key == ord("w") or key == ord("W"):
-            self.selected_level = max(1, self.selected_level - 5)
-        elif key == self.KEY_DOWN or key == ord("s") or key == ord("S"):
-            self.selected_level = min(self.max_level, self.selected_level + 5)
-        elif key == self.KEY_LEFT or key == ord("a") or key == ord("A"):
-            self.selected_level = max(1, self.selected_level - 1)
-        elif key == self.KEY_RIGHT or key == ord("d") or key == ord("D"):
-            self.selected_level = min(self.max_level, self.selected_level + 1)
-        elif key == self.KEY_ENTER or key == ord("\n"):  # Enter key
-            self.current_ui_state = STATE_MENU
-        elif key == self.KEY_ESC:  # Escape key
-            self.current_ui_state = STATE_MENU
+    def _select_menu(self):
+        if self.menu_index == MENU_START:
+            self._start_game()
+        elif self.menu_index == MENU_MODE:
+            self._toggle_mode()
+        elif self.menu_index == MENU_SCORES:
+            self.scores_mode = self.mode
+            self.state = STATE_HIGH_SCORES
+        elif self.menu_index == MENU_QUIT:
+            self.running = False
 
-    def _handle_high_scores_input(self):
-        """Handle input in the high scores screen"""
-        key = self.stdscr.getch()
+    def _start_game(self):
+        self.game = GameState(self.mode, self.level)
+        self.game_over_qualifies = False
+        self._last_hard_drop = 0.0
+        self.state = STATE_GAME
 
-        if key != -1:
-            self.last_key = key
+    # ------------------------------------------------------------------
+    # Gameplay
 
-        if key == self.KEY_UP or key == ord("w") or key == ord("W"):
-            self.selected_high_score_index = max(0, self.selected_high_score_index - 1)
-        elif key == self.KEY_DOWN or key == ord("s") or key == ord("S"):
-            max_index = min(10, len(self.high_scores)) - 1
-            self.selected_high_score_index = min(
-                max_index, self.selected_high_score_index + 1
-            )
-        elif key == self.KEY_ESC:  # Escape key
-            self.current_ui_state = STATE_MENU
+    def _handle_game(self, keys: List[int]):
+        game = self.game
+        if game is None:
+            return
+        if game.game_over:
+            if keys:
+                if self.game_over_qualifies:
+                    self._begin_initials()
+                else:
+                    self.state = STATE_MENU
+            return
 
-    def _handle_confirm_quit_input(self):
-        """Handle input in the confirm quit dialog"""
-        key = self.stdscr.getch()
+        for key in keys:
+            if key == curses.KEY_LEFT or self._is(key, "a"):
+                game.move_left()
+            elif key == curses.KEY_RIGHT or self._is(key, "d"):
+                game.move_right()
+            elif key == curses.KEY_DOWN or self._is(key, "s"):
+                game.soft_drop()
+            elif key == curses.KEY_UP or self._is(key, "w", "x"):
+                game.rotate(clockwise=True)
+            elif self._is(key, "z"):
+                game.rotate(clockwise=False)
+            elif key == ord(" "):
+                # Terminal key repeat makes a held spacebar fire many times;
+                # a short cooldown keeps one press to one drop
+                now = time.monotonic()
+                if now - self._last_hard_drop >= HARD_DROP_COOLDOWN:
+                    if game.hard_drop():
+                        self._last_hard_drop = now
+            elif self._is(key, "c"):
+                game.hold()
+            elif self._is(key, "p"):
+                game.toggle_pause()
+            elif self._is(key, "q"):
+                # Deliberately not bound to ESC: terminals that don't use
+                # application keypad mode leak a bare ESC before every
+                # arrow key, which would open this dialog constantly
+                self.confirm_quit_yes = False
+                self.state = STATE_CONFIRM_QUIT
+                return
 
-        if key != -1:
-            self.last_key = key
+    def _handle_confirm_quit(self, keys: List[int]):
+        for key in keys:
+            if key == curses.KEY_LEFT or self._is(key, "a", "n"):
+                self.confirm_quit_yes = False
+                if self._is(key, "n"):
+                    self.state = STATE_GAME
+            elif key == curses.KEY_RIGHT or self._is(key, "d"):
+                self.confirm_quit_yes = True
+            elif self._is(key, "y"):
+                self._quit_game()
+            elif key in ENTER_KEYS:
+                if self.confirm_quit_yes:
+                    self._quit_game()
+                else:
+                    self.state = STATE_GAME
+            elif key == KEY_ESC or self._is(key, "q"):
+                self.state = STATE_GAME
 
-        if key == self.KEY_LEFT or key == ord("a") or key == ord("A"):
-            self.confirm_quit_selected = 0  # No
-        elif key == self.KEY_RIGHT or key == ord("d") or key == ord("D"):
-            self.confirm_quit_selected = 1  # Yes
-        elif key == self.KEY_ENTER or key == ord("\n"):  # Enter key
-            if self.confirm_quit_selected == 1:  # Yes
-                # We only add the score if the game is not already over
-                # This prevents duplicate high score entries
-                if (
-                    self.game_state
-                    and not self.game_state.game_over
-                    and not self.new_high_score
-                ):
-                    added_high_score = self._add_high_score(
-                        self.game_state.score,
-                        self.game_state.level,
-                        self.game_state.lines_cleared,
-                    )
-                    if added_high_score:
-                        return
+    def _quit_game(self):
+        game = self.game
+        if game and not game.game_over and self.scores.qualifies(game.mode, game.score):
+            self._begin_initials()
+        else:
+            self.state = STATE_MENU
 
-                self.current_ui_state = STATE_MENU
-            else:  # No
-                self.current_ui_state = STATE_GAME
-        elif key == self.KEY_ESC:  # Escape key
-            self.current_ui_state = STATE_GAME
+    # ------------------------------------------------------------------
+    # High scores and initials
 
-    def _draw_debug_info(self):
-        """Draw debug information on screen"""
-        debug_info = f"Last key: {self.last_key}"
-        self.renderer._safe_addstr(0, 0, debug_info)
+    def _handle_high_scores(self, keys: List[int]):
+        for key in keys:
+            if key in (curses.KEY_LEFT, curses.KEY_RIGHT, ord("\t")) or self._is(
+                key, "a", "d"
+            ):
+                self.scores_mode = (
+                    MODE_CLASSIC if self.scores_mode == MODE_MODERN else MODE_MODERN
+                )
+            elif key == KEY_ESC or key in ENTER_KEYS or self._is(key, "q"):
+                self.state = STATE_MENU
 
-    def show_intro_screen(self):
-        """Show the intro screen with game information"""
-        # Temporarily set nodelay to False for this screen
-        self.stdscr.nodelay(False)
+    def _begin_initials(self):
+        game = self.game
+        self.pending = {
+            "mode": game.mode,
+            "score": game.score,
+            "level": game.level,
+            "lines": game.lines_cleared,
+        }
+        self.initials = ["A", "A", "A"]
+        self.initial_index = 0
+        self.state = STATE_ENTER_INITIALS
 
-        # Clear any pending input
-        curses.flushinp()
+    def _handle_initials(self, keys: List[int]):
+        for key in keys:
+            if key == curses.KEY_UP:
+                self._cycle_initial(1)
+            elif key == curses.KEY_DOWN:
+                self._cycle_initial(-1)
+            elif key == curses.KEY_LEFT:
+                self.initial_index = (self.initial_index - 1) % 3
+            elif key == curses.KEY_RIGHT:
+                self.initial_index = (self.initial_index + 1) % 3
+            elif key in ENTER_KEYS:
+                self._save_initials()
+                return
+            elif key == KEY_ESC:
+                self.pending = None
+                self.state = STATE_MENU
+                return
+            elif ord("a") <= key <= ord("z") or ord("A") <= key <= ord("Z"):
+                self.initials[self.initial_index] = chr(key).upper()
+                self.initial_index = min(2, self.initial_index + 1)
 
-        # Show the intro screen
-        self.renderer.draw_intro_screen()
+    def _cycle_initial(self, step: int):
+        current = ord(self.initials[self.initial_index]) - ord("A")
+        self.initials[self.initial_index] = chr((current + step) % 26 + ord("A"))
 
-        # Clear any pending input again after the intro screen
-        curses.flushinp()
+    def _save_initials(self):
+        pending = self.pending
+        self.scores.add(
+            pending["mode"],
+            "".join(self.initials),
+            pending["score"],
+            pending["level"],
+            pending["lines"],
+        )
+        self.scores_mode = pending["mode"]
+        self.pending = None
+        self.state = STATE_HIGH_SCORES
 
-        # Reset nodelay to True for the main game
-        self.stdscr.nodelay(True)
+    # ------------------------------------------------------------------
+    # Main loop
 
     def run(self):
-        """Main game loop"""
-        last_block_id = None
+        frame = 1.0 / FRAMERATE
+        last = time.monotonic()
+        next_frame = last + frame
 
         while self.running:
-            # Handle input based on current state
-            if self.current_ui_state == STATE_GAME:
-                self._handle_game_input()
-            elif self.current_ui_state == STATE_MENU:
-                self._handle_menu_input()
-            elif self.current_ui_state == STATE_LEVEL_SELECT:
-                self._handle_level_select_input()
-            elif self.current_ui_state == STATE_HIGH_SCORES:
-                self._handle_high_scores_input()
-            elif self.current_ui_state == STATE_CONFIRM_QUIT:
-                self._handle_confirm_quit_input()
-            elif self.current_ui_state == STATE_ENTER_INITIALS:
-                self._handle_initials_input()
+            now = time.monotonic()
+            dt = min(now - last, 0.1)  # clamp huge gaps (suspend, debugger)
+            last = now
 
-            # Update game state
-            if self.current_ui_state == STATE_GAME and self.game_state:
-                # Check if the block has changed since last frame
-                current_block_id = (
-                    id(self.game_state.current_block)
-                    if self.game_state.current_block
-                    else None
-                )
+            keys = self._read_keys()
 
-                if last_block_id is not None and current_block_id != last_block_id:
-                    # A new block has spawned
-                    curses.flushinp()  # Clear any pending input
-                    # Activate debounce after a new block spawns
-                    self.drop_debounce = True
-                    self.last_drop_time = time.time()
+            if self.state == STATE_MENU:
+                self._handle_menu(keys)
+            elif self.state == STATE_GAME:
+                self._handle_game(keys)
+            elif self.state == STATE_HIGH_SCORES:
+                self._handle_high_scores(keys)
+            elif self.state == STATE_CONFIRM_QUIT:
+                self._handle_confirm_quit(keys)
+            elif self.state == STATE_ENTER_INITIALS:
+                self._handle_initials(keys)
 
-                last_block_id = current_block_id
-
-                # Update game state
-                self.game_state.update()
-
-                # Check if game is over
-                if self.game_state.game_over and not self.new_high_score:
-                    # Add to high scores if not already added
-                    self._add_high_score(
-                        self.game_state.score,
-                        self.game_state.level,
-                        self.game_state.lines_cleared,
+            if self.state == STATE_GAME and self.game:
+                was_over = self.game.game_over
+                self.game.update(dt)
+                if self.game.game_over and not was_over:
+                    self.game_over_qualifies = self.scores.qualifies(
+                        self.game.mode, self.game.score
                     )
 
-            # Render current state
-            if self.current_ui_state == STATE_GAME and self.game_state:
-                if self.game_state.game_over:
-                    self.renderer.draw_game_over(self.game_state)
-                else:
-                    self.renderer.draw_game_screen(self.game_state)
-            elif self.current_ui_state == STATE_MENU:
-                self.renderer.draw_menu(self.selected_menu_option, self.high_scores)
-            elif self.current_ui_state == STATE_LEVEL_SELECT:
-                self.renderer.draw_level_select(self.selected_level, self.max_level)
-            elif self.current_ui_state == STATE_HIGH_SCORES:
-                self.renderer.draw_high_scores(
-                    self.high_scores, self.selected_high_score_index
-                )
-            elif self.current_ui_state == STATE_CONFIRM_QUIT:
-                self.renderer.draw_confirm_quit(self.confirm_quit_selected)
-            elif self.current_ui_state == STATE_ENTER_INITIALS:
-                # Pass initial_index directly to the method instead of setting it on stdscr
-                self.renderer.draw_enter_initials(
-                    self.current_initials, self.initial_index
-                )
+            self._render()
 
-            # Control frame rate
-            time.sleep(self.frame_time)
+            next_frame += frame
+            delay = next_frame - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            else:
+                next_frame = time.monotonic()
 
-            # Check for terminal resize
-            if curses.is_term_resized(
-                self.stdscr.getmaxyx()[0], self.stdscr.getmaxyx()[1]
-            ):
-                curses.resize_term(0, 0)
-                self.renderer = GameRenderer(
-                    self.stdscr
-                )  # Recreate renderer with new dimensions
+    def _render(self):
+        if self.renderer.too_small():
+            self.renderer.draw_too_small()
+            return
+        if self.state == STATE_MENU:
+            self.renderer.draw_menu(
+                self.menu_index, self.mode, self.level, self.scores.best(self.mode)
+            )
+        elif self.state == STATE_GAME and self.game:
+            self.renderer.draw_game(self.game, self.game_over_qualifies)
+        elif self.state == STATE_HIGH_SCORES:
+            self.renderer.draw_high_scores(
+                self.scores.get(self.scores_mode), self.scores_mode
+            )
+        elif self.state == STATE_CONFIRM_QUIT:
+            self.renderer.draw_confirm_quit(self.confirm_quit_yes)
+        elif self.state == STATE_ENTER_INITIALS and self.pending:
+            self.renderer.draw_enter_initials(
+                self.initials,
+                self.initial_index,
+                self.pending["score"],
+                self.pending["mode"],
+            )
