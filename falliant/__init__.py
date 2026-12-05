@@ -12,8 +12,6 @@ from .constants import GAME_NAME
 
 def main():
     """Main entry point for the game."""
-    # Must be set before curses initializes: gives ESC an instant response
-    # instead of the default ~1 second escape-sequence wait
     os.environ.setdefault("ESCDELAY", "25")
 
     import curses
