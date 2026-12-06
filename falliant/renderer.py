@@ -26,6 +26,16 @@ MIN_HEIGHT = 24
 CELL = "[]"
 GHOST = "░░"
 
+
+def attract_strip_layout(width: int):
+    pitch = 0
+    for states in PIECE_CELLS:
+        for cx, _cy in states[0]:
+            pitch = max(pitch, cx * len(CELL) + len(CELL))
+    count = len(PIECE_CELLS)
+    origin = (width - count * pitch) // 2
+    return origin, pitch, count
+
 # Color pair ids. Pairs 1-7 are the pieces, indexed by piece kind + 1.
 PAIR_HIGHLIGHT = 8
 PAIR_TITLE = 9
@@ -262,12 +272,10 @@ class GameRenderer:
         for i, line in enumerate(TITLE_ART):
             self._safe_addstr(art_y + i, art_x, line, title_attr)
 
-        # Attract-mode strip of all seven pieces under the title.
-        # 8 columns per piece keeps the strip inside the 60-column minimum.
         strip_y = art_y + 6
-        strip_x = (self.width - 7 * 8) // 2
-        for kind in range(7):
-            self._draw_mini_piece(kind, strip_y, strip_x + kind * 8)
+        origin, pitch, count = attract_strip_layout(self.width)
+        for kind in range(count):
+            self._draw_mini_piece(kind, strip_y, origin + kind * pitch)
 
         items = [
             "Start Game",
