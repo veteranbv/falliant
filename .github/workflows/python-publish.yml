@@ -7,6 +7,8 @@ on:
   # GITHUB_TOKEN, whose events do not trigger this workflow
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   pypi-publish:
     name: Upload release to PyPI
@@ -15,11 +17,14 @@ jobs:
       name: pypi
       url: https://pypi.org/p/falliant
     permissions:
+      contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
       - name: Install dependencies
@@ -29,4 +34,4 @@ jobs:
       - name: Build package
         run: python -m build
       - name: Publish package distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
