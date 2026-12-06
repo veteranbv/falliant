@@ -13,6 +13,8 @@ on:
           - minor
           - patch
 
+permissions: {}
+
 jobs:
   bump-version:
     runs-on: ubuntu-latest
@@ -21,12 +23,13 @@ jobs:
       pull-requests: write
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.10"
 
@@ -35,19 +38,21 @@ jobs:
         run: |
           VERSION=$(python scripts/bump_version.py --print)
           echo "Current version: $VERSION"
-          echo "current_version=$VERSION" >> $GITHUB_OUTPUT
+          echo "current_version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Bump version
         id: bump_version
+        env:
+          CURRENT_VERSION: ${{ steps.get_version.outputs.current_version }}
+          VERSION_TYPE: ${{ github.event.inputs.version_type }}
         run: |
-          CURRENT_VERSION=${{ steps.get_version.outputs.current_version }}
-          MAJOR=$(echo $CURRENT_VERSION | cut -d. -f1)
-          MINOR=$(echo $CURRENT_VERSION | cut -d. -f2)
-          PATCH=$(echo $CURRENT_VERSION | cut -d. -f3)
+          MAJOR=$(echo "$CURRENT_VERSION" | cut -d. -f1)
+          MINOR=$(echo "$CURRENT_VERSION" | cut -d. -f2)
+          PATCH=$(echo "$CURRENT_VERSION" | cut -d. -f3)
 
-          if [[ "${{ github.event.inputs.version_type }}" == "major" ]]; then
+          if [[ "${VERSION_TYPE}" == "major" ]]; then
             NEW_VERSION="$((MAJOR + 1)).0.0"
-          elif [[ "${{ github.event.inputs.version_type }}" == "minor" ]]; then
+          elif [[ "${VERSION_TYPE}" == "minor" ]]; then
             NEW_VERSION="${MAJOR}.$((MINOR + 1)).0"
           else
             NEW_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
@@ -56,10 +61,10 @@ jobs:
           python scripts/bump_version.py "$NEW_VERSION"
 
           echo "New version: $NEW_VERSION"
-          echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
+          echo "new_version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v5
+        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
         with:
           commit-message: "Bump version to ${{ steps.bump_version.outputs.new_version }}"
           title: "Bump version to ${{ steps.bump_version.outputs.new_version }}"
