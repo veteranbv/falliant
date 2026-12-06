@@ -2,12 +2,47 @@
 Falliant - a terminal-based block stacking game
 """
 
-__version__ = "2.0.0"
-
 import os
 import sys
+from pathlib import Path
 
 from .constants import GAME_NAME
+
+
+def _version_in_project_table(text: str) -> str:
+    section = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        if section != "project" or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key != "version":
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            return value[1:-1]
+        raise RuntimeError(
+            "project.version in pyproject.toml must be a quoted string. "
+            "That table is the only copy of the version."
+        )
+    raise RuntimeError(
+        "pyproject.toml has no project.version. "
+        "That table is the only copy of the version."
+    )
+
+
+def _package_version() -> str:
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    if pyproject.is_file():
+        return _version_in_project_table(pyproject.read_text(encoding="utf-8"))
+    from importlib.metadata import version
+
+    return version("falliant")
+
+
+__version__ = _package_version()
 
 
 def main():

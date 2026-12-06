@@ -45,14 +45,14 @@ about colors, reconsider the design.
 
 Semantic versioning: MAJOR.MINOR.PATCH.
 
-- `pyproject.toml` is the source of truth for the version number.
-  `falliant/__init__.py` mirrors it.
+- `pyproject.toml` `[project].version` is the only copy of the version.
+  `falliant.__version__` reads it.
 - PyPI releases are triggered only by GitHub Releases, published via
   trusted publishing.
 
 ### Release Process
 
-1. Bump the version in `pyproject.toml` and `falliant/__init__.py`
+1. Bump the version in `pyproject.toml`
    (or run the Bump Version workflow in GitHub Actions).
 2. Update `CHANGELOG.md`.
 3. Ensure tests pass: `python -m pytest tests/`.
