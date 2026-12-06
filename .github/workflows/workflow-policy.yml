@@ -23,7 +23,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Check immutable action references and pull_request_target use
-        run: python3 .github/scripts/check_workflow_pinning.py
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet PyYAML
+          python3 .github/scripts/check_workflow_pinning.py
       - name: Audit workflow security
         env:
           ZIZMOR_VERSION: '1.31.1'
