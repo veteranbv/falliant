@@ -11,13 +11,20 @@ permissions:
 jobs:
   pytest:
     name: pytest (${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # The oldest supported version (requires-python), the newest, and
-        # one in between.
-        python-version: ["3.9", "3.12", "3.14"]
+        # one in between. setup-python has no 3.9 build for the newest
+        # Ubuntu image, so that leg stays on 24.04.
+        include:
+          - python-version: "3.9"
+            os: ubuntu-24.04
+          - python-version: "3.12"
+            os: ubuntu-latest
+          - python-version: "3.14"
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
