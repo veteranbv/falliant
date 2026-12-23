@@ -33,10 +33,32 @@ def _version_in_project_table(text: str) -> str:
     )
 
 
+def _is_falliant_project(text: str) -> bool:
+    section = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        if section != "project" or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key == "name":
+            return value.strip("\"'") == "falliant"
+    return False
+
+
 def _package_version() -> str:
+    # In a checkout the file beside the package is this project's own. Once
+    # installed, that spot is site-packages, where a pyproject.toml would
+    # belong to something else, so only a file that names this project counts.
     pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
-    if pyproject.is_file():
-        return _version_in_project_table(pyproject.read_text(encoding="utf-8"))
+    try:
+        text = pyproject.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        text = ""
+    if _is_falliant_project(text):
+        return _version_in_project_table(text)
     from importlib.metadata import version
 
     return version("falliant")

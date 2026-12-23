@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.1 (2026-12-23)
 
 ### Fixed
 
@@ -16,6 +16,9 @@
   before anything overwrites it.
 - Scores are written to a temp file and swapped in, so an interrupted
   save leaves the previous file intact.
+- The menu piece strip is sized from the pieces themselves.
+- The package version has one source, `pyproject.toml`. An unrelated
+  `pyproject.toml` beside the installed package is ignored.
 
 ### Changed
 

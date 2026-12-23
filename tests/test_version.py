@@ -39,3 +39,25 @@ def test_version_is_not_a_second_literal():
         "Commit 2bed76f bumped pyproject.toml to 1.0.2 and left "
         "__version__ at 0.1.0 until 65c7fda synced them by hand."
     )
+
+
+def test_foreign_pyproject_beside_the_package_is_ignored(tmp_path, monkeypatch):
+    # Installed, the package sits in site-packages. A pyproject.toml left
+    # there by something else must not decide (or break) the version.
+    package_dir = tmp_path / "falliant"
+    package_dir.mkdir()
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "something-else"\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(falliant, "__file__", str(package_dir / "__init__.py"))
+    monkeypatch.setattr("importlib.metadata.version", lambda name: "9.9.9")
+    assert falliant._package_version() == "9.9.9"
+
+
+def test_unreadable_pyproject_beside_the_package_is_ignored(tmp_path, monkeypatch):
+    package_dir = tmp_path / "falliant"
+    package_dir.mkdir()
+    (tmp_path / "pyproject.toml").write_bytes(b"\xff\xfe not utf-8")
+    monkeypatch.setattr(falliant, "__file__", str(package_dir / "__init__.py"))
+    monkeypatch.setattr("importlib.metadata.version", lambda name: "9.9.9")
+    assert falliant._package_version() == "9.9.9"
