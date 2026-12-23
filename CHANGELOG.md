@@ -7,6 +7,8 @@
 - A game ended by a keypress (a hard drop that tops out) now offers
   initials entry when the score qualifies. The check ran after input was
   handled, so only games ended by the clock reached the leaderboard.
+- The first hard drop is no longer ignored when the system's monotonic
+  clock is within the cooldown of zero.
 - A damaged high score file no longer stops the game from starting.
   Files that are not UTF-8 or not JSON load as empty, and entries with
   wrong-typed fields are repaired or dropped instead of crashing the

@@ -47,7 +47,9 @@ class GameUI:
 
         self.game: Optional[GameState] = None
         self.game_over_qualifies = False
-        self._last_hard_drop = 0.0
+        # No drop yet: -inf, not 0.0, because the monotonic clock can itself
+        # be near zero and would make the first drop look like a repeat
+        self._last_hard_drop = float("-inf")
 
         self.menu_index = MENU_START
         self.mode = MODE_MODERN
@@ -124,7 +126,7 @@ class GameUI:
     def _start_game(self):
         self.game = GameState(self.mode, self.level)
         self.game_over_qualifies = False
-        self._last_hard_drop = 0.0
+        self._last_hard_drop = float("-inf")
         self.state = STATE_GAME
 
     # ------------------------------------------------------------------

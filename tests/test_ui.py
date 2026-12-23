@@ -41,8 +41,13 @@ def start_game(ui):
 
 
 def stack_to_the_spawn_rows(game):
-    """Fill the middle columns below the spawn rows; no row is complete."""
-    for y in range(2, BOARD_HEIGHT):
+    """Fill the middle columns to the top, spawn rows included.
+
+    Every piece spawns inside these columns, so whichever piece the
+    randomizer deals next cannot enter and the game ends on the next lock.
+    No row is complete, so nothing clears.
+    """
+    for y in range(BOARD_HEIGHT):
         for x in range(3, 7):
             game.board[y][x] = 1
 
@@ -100,3 +105,13 @@ def test_new_game_after_a_qualifying_game_starts_clean(ui):
     ui._step([], FRAME)
     assert not second.game_over
     assert not ui.game_over_qualifies
+
+
+def test_first_hard_drop_is_not_swallowed_by_the_cooldown(ui, monkeypatch):
+    # Some platforms start the monotonic clock near zero for each process.
+    monkeypatch.setattr(ui_module.time, "monotonic", lambda: 0.01)
+    game = start_game(ui)
+    stack_to_the_spawn_rows(game)
+
+    ui._step([ord(" ")], FRAME)
+    assert game.game_over

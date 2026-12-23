@@ -125,6 +125,19 @@ def test_wrong_typed_fields_are_repaired(tmp_path):
         # the shapes renderer.draw_high_scores formats
         assert f"{entry['score']:>8}{entry['level']:>5}{entry['lines']:>5}"
         assert isinstance(entry["initials"] + entry["date"], str)
+    # the repaired values replace what the file held, so it is kept aside
+    assert json.loads((tmp_path / "scores.json.bak").read_text(encoding="utf-8")) == data
+
+
+def test_entries_missing_optional_fields_load_without_a_backup(tmp_path):
+    path = tmp_path / "scores.json"
+    data = {MODE_CLASSIC: [{"initials": "OLD", "score": 4300}]}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    entries = HighScores(path=str(path)).get(MODE_CLASSIC)
+    assert entries == [
+        {"initials": "OLD", "score": 4300, "level": 0, "lines": 0, "date": ""}
+    ]
+    assert not (tmp_path / "scores.json.bak").exists()
 
 
 def test_entries_without_a_usable_score_are_dropped_and_backed_up(tmp_path):

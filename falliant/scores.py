@@ -63,8 +63,8 @@ class HighScores:
             if not isinstance(entries, list):
                 damaged = True
                 continue
-            self.scores[mode], dropped = self._sanitize(entries)
-            damaged = damaged or dropped
+            self.scores[mode], lost = self._sanitize(entries)
+            damaged = damaged or lost
         if damaged:
             self._backup()
 
@@ -102,17 +102,24 @@ class HighScores:
 
     @classmethod
     def _sanitize(cls, entries: list) -> Tuple[List[dict], bool]:
-        """Return the valid top entries and whether anything was discarded."""
+        """Return the valid top entries and whether any stored value was lost.
+
+        A value counts as lost when its entry is dropped or when a field the
+        file did carry is replaced. A field the file never had (an older
+        entry with no date) is filled in without counting.
+        """
         valid = []
-        dropped = False
+        lost = False
         for entry in entries:
             clean = cls._clean_entry(entry)
             if clean is None:
-                dropped = True
-            else:
-                valid.append(clean)
+                lost = True
+                continue
+            if any(k in entry and entry[k] != v for k, v in clean.items()):
+                lost = True
+            valid.append(clean)
         valid.sort(key=lambda e: e["score"], reverse=True)
-        return valid[:MAX_SCORES], dropped
+        return valid[:MAX_SCORES], lost
 
     def save(self):
         # Write a temp file beside the target and swap it in, so a crash or a
