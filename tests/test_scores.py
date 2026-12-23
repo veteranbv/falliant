@@ -75,3 +75,100 @@ def test_missing_directory_created_on_save(tmp_path):
     scores = HighScores(path=str(path))
     scores.add(MODE_MODERN, "DIR", 300, 1, 3)
     assert HighScores(path=str(path)).best(MODE_MODERN) == 300
+
+
+def test_invalid_utf8_file_starts_fresh_and_keeps_a_backup(tmp_path):
+    path = tmp_path / "scores.json"
+    raw = b'{"modern": [{"initials": "\xff\xfe", "score": 10}]}'
+    path.write_bytes(raw)
+    scores = HighScores(path=str(path))
+    assert scores.get(MODE_CLASSIC) == []
+    assert scores.get(MODE_MODERN) == []
+    assert (tmp_path / "scores.json.bak").read_bytes() == raw
+
+
+def test_truncated_file_is_backed_up_before_a_save_replaces_it(tmp_path):
+    path = tmp_path / "scores.json"
+    truncated = '{"modern": [{"initials": "HNK", "score": 9000, "lev'
+    path.write_text(truncated, encoding="utf-8")
+    scores = HighScores(path=str(path))
+    scores.add(MODE_MODERN, "NEW", 100, 1, 1)
+    assert (tmp_path / "scores.json.bak").read_text(encoding="utf-8") == truncated
+    assert HighScores(path=str(path)).best(MODE_MODERN) == 100
+
+
+def test_wrong_top_level_type_is_backed_up(tmp_path):
+    path = tmp_path / "scores.json"
+    path.write_text('"just a string"', encoding="utf-8")
+    scores = HighScores(path=str(path))
+    assert scores.get(MODE_MODERN) == []
+    assert (tmp_path / "scores.json.bak").exists()
+
+
+def test_wrong_typed_fields_are_repaired(tmp_path):
+    path = tmp_path / "scores.json"
+    data = {
+        MODE_MODERN: [
+            {"initials": 123, "score": 500, "level": None, "lines": "9", "date": 7},
+            {"initials": "TOOLONG", "score": 400, "level": 2, "lines": 8},
+            {"initials": "OK\x1b", "score": 300, "level": True, "lines": 1},
+        ]
+    }
+    path.write_text(json.dumps(data), encoding="utf-8")
+    entries = HighScores(path=str(path)).get(MODE_MODERN)
+    assert entries == [
+        {"initials": "---", "score": 500, "level": 0, "lines": 0, "date": ""},
+        {"initials": "TOO", "score": 400, "level": 2, "lines": 8, "date": ""},
+        {"initials": "---", "score": 300, "level": 0, "lines": 1, "date": ""},
+    ]
+    for entry in entries:
+        # the shapes renderer.draw_high_scores formats
+        assert f"{entry['score']:>8}{entry['level']:>5}{entry['lines']:>5}"
+        assert isinstance(entry["initials"] + entry["date"], str)
+
+
+def test_entries_without_a_usable_score_are_dropped_and_backed_up(tmp_path):
+    path = tmp_path / "scores.json"
+    data = {
+        MODE_CLASSIC: [
+            {"initials": "AAA", "score": 100, "level": 1, "lines": 2, "date": "2026-01-01"},
+            {"initials": "BBB", "score": "900"},
+            {"initials": "CCC", "score": True},
+            {"initials": "DDD", "score": -5},
+            "not an entry",
+        ],
+        MODE_MODERN: {"oops": 1},
+    }
+    path.write_text(json.dumps(data), encoding="utf-8")
+    scores = HighScores(path=str(path))
+    assert [e["initials"] for e in scores.get(MODE_CLASSIC)] == ["AAA"]
+    assert scores.get(MODE_MODERN) == []
+    assert json.loads((tmp_path / "scores.json.bak").read_text(encoding="utf-8")) == data
+
+
+def test_clean_file_gets_no_backup(tmp_path):
+    scores = make_scores(tmp_path)
+    scores.add(MODE_MODERN, "HNK", 5000, 3, 22)
+    HighScores(path=scores.path)
+    assert not (tmp_path / "scores.json.bak").exists()
+
+
+def test_failed_save_keeps_the_previous_file(tmp_path, monkeypatch):
+    scores = make_scores(tmp_path)
+    scores.add(MODE_MODERN, "HNK", 5000, 3, 22)
+    before = (tmp_path / "scores.json").read_bytes()
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("falliant.scores.json.dump", fail)
+    scores.add(MODE_MODERN, "NEW", 9000, 5, 40)  # must not raise
+    assert (tmp_path / "scores.json").read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["scores.json"]
+
+
+def test_save_leaves_no_temp_files(tmp_path):
+    scores = make_scores(tmp_path)
+    for i in range(3):
+        scores.add(MODE_CLASSIC, "AAA", 100 + i, 1, 1)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["scores.json"]

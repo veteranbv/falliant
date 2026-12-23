@@ -274,26 +274,7 @@ class GameUI:
             dt = min(now - last, 0.1)  # clamp huge gaps (suspend, debugger)
             last = now
 
-            keys = self._read_keys()
-
-            if self.state == STATE_MENU:
-                self._handle_menu(keys)
-            elif self.state == STATE_GAME:
-                self._handle_game(keys)
-            elif self.state == STATE_HIGH_SCORES:
-                self._handle_high_scores(keys)
-            elif self.state == STATE_CONFIRM_QUIT:
-                self._handle_confirm_quit(keys)
-            elif self.state == STATE_ENTER_INITIALS:
-                self._handle_initials(keys)
-
-            if self.state == STATE_GAME and self.game:
-                was_over = self.game.game_over
-                self.game.update(dt)
-                if self.game.game_over and not was_over:
-                    self.game_over_qualifies = self.scores.qualifies(
-                        self.game.mode, self.game.score
-                    )
+            self._step(self._read_keys(), dt)
 
             self._render()
 
@@ -303,6 +284,34 @@ class GameUI:
                 time.sleep(delay)
             else:
                 next_frame = time.monotonic()
+
+    def _step(self, keys: List[int], dt: float):
+        """Advance one frame: route input, then run the game clock."""
+        # A game can end from a keypress (a hard drop that tops out) as well
+        # as from the clock, so note the game before input is handled. The
+        # identity check keeps a finished game from masking a new one.
+        game_before = self.game
+        was_over = game_before is not None and game_before.game_over
+
+        if self.state == STATE_MENU:
+            self._handle_menu(keys)
+        elif self.state == STATE_GAME:
+            self._handle_game(keys)
+        elif self.state == STATE_HIGH_SCORES:
+            self._handle_high_scores(keys)
+        elif self.state == STATE_CONFIRM_QUIT:
+            self._handle_confirm_quit(keys)
+        elif self.state == STATE_ENTER_INITIALS:
+            self._handle_initials(keys)
+
+        if self.state == STATE_GAME and self.game:
+            if self.game is not game_before:
+                was_over = False
+            self.game.update(dt)
+            if self.game.game_over and not was_over:
+                self.game_over_qualifies = self.scores.qualifies(
+                    self.game.mode, self.game.score
+                )
 
     def _render(self):
         if self.renderer.too_small():
