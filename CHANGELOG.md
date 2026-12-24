@@ -27,6 +27,12 @@
 - The game starts in color terminals that cannot hide the cursor.
 - GAME OVER stays for at least a second. A key still held down from the
   game used to close it at once.
+- Keys that arrive together, as over a slow connection, no longer act on a
+  screen that is already closed. Y and Enter in the quit dialog went back to
+  the game instead of leaving it.
+- A high score file the game may not read, such as one a run with sudo left
+  behind, is moved to `high_scores.json.bak` before a new one is saved. It
+  was replaced without a copy.
 
 ### Changed
 

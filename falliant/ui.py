@@ -102,6 +102,9 @@ class GameUI:
 
     # ------------------------------------------------------------------
     # Menu
+    #
+    # Several keys can arrive in one frame. Each handler returns when a key
+    # leaves its screen, so the rest are not taken as input for a closed one.
 
     def _handle_menu(self, keys: List[int]):
         for key in keys:
@@ -115,8 +118,11 @@ class GameUI:
                 self._adjust_menu(1)
             elif key in ENTER_KEYS:
                 self._select_menu()
+                if self.state != STATE_MENU or not self.running:
+                    return
             elif self._is(key, "q"):
                 self.running = False
+                return
 
     def _adjust_menu(self, delta: int):
         if self.menu_index == MENU_MODE:
@@ -200,17 +206,21 @@ class GameUI:
                 self.confirm_quit_yes = False
                 if self._is(key, "n"):
                     self.state = STATE_GAME
+                    return
             elif key == curses.KEY_RIGHT or self._is(key, "d"):
                 self.confirm_quit_yes = True
             elif self._is(key, "y"):
                 self._quit_game()
+                return
             elif key in ENTER_KEYS:
                 if self.confirm_quit_yes:
                     self._quit_game()
                 else:
                     self.state = STATE_GAME
+                return
             elif key == KEY_ESC or self._is(key, "q"):
                 self.state = STATE_GAME
+                return
 
     def _quit_game(self):
         game = self.game
@@ -232,6 +242,7 @@ class GameUI:
                 )
             elif key == KEY_ESC or key in ENTER_KEYS or self._is(key, "q"):
                 self.state = STATE_MENU
+                return
 
     def _begin_initials(self):
         game = self.game
