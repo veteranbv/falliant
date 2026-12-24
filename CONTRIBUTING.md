@@ -47,8 +47,8 @@ Semantic versioning: MAJOR.MINOR.PATCH.
 
 - `pyproject.toml` `[project].version` is the only copy of the version.
   `falliant.__version__` reads it.
-- PyPI releases are triggered only by GitHub Releases, published via
-  trusted publishing.
+- Every GitHub Release starts the PyPI upload, which uses trusted
+  publishing and waits for approval.
 
 ### Release Process
 
@@ -59,12 +59,10 @@ Semantic versioning: MAJOR.MINOR.PATCH.
 4. Merge to `main`. The Auto Release workflow tags the commit and
    creates a GitHub Release with generated notes when the version's
    tag does not exist yet.
-5. Publish to PyPI. Releases created by the Auto Release workflow do
-   not trigger the publish workflow automatically (GitHub does not
-   chain workflows off GITHUB_TOKEN events), so either run the
-   "Upload Python Package" workflow manually from the Actions tab, or
-   create the release yourself (`gh release create vX.Y.Z`), which
-   does trigger it. Approve the `pypi` environment gate when prompted.
+5. Publish to PyPI. Auto Release starts the "Upload Python Package"
+   workflow, which waits until you approve the `pypi` environment. If
+   that run is missing, start it for the tag:
+   `gh workflow run python-publish.yml --ref vX.Y.Z`.
 6. Verify: check the GitHub release page and PyPI, then
    `pip install falliant==X.Y.Z` in a fresh venv and play a game.
 

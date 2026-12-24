@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Starts the upload workflow below
+      actions: write
 
     steps:
       - name: Check out repository
@@ -54,8 +56,16 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Falliant v${VERSION}" \
             --generate-notes
-          # Releases created with GITHUB_TOKEN do not trigger other
-          # workflows (GitHub anti-recursion rule), so the PyPI publish
-          # does not chain from here. Run the "Upload Python Package"
-          # workflow manually, or create releases by hand to get the
-          # automatic trigger.
+
+      # A release created with GITHUB_TOKEN does not trigger other workflows,
+      # but a workflow_dispatch does. The upload still waits for approval in
+      # the pypi environment.
+      - name: Start the PyPI upload
+        if: steps.check_tag.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          gh workflow run python-publish.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "v${VERSION}"
