@@ -39,14 +39,19 @@ class HighScores:
     def __init__(self, path: Optional[str] = None):
         self.path = path or default_scores_path()
         self.scores: Dict[str, List[dict]] = {MODE_CLASSIC: [], MODE_MODERN: []}
+        self._unreadable = False
         self._load()
 
     def _load(self):
+        self._unreadable = False
         try:
             with open(self.path, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except OSError:
-            return  # missing or unreadable: start empty, leave the file alone
+            # Missing, or there but not readable, for example owned by root
+            # after a run with sudo. Start empty. A save moves such a file aside.
+            self._unreadable = os.path.isfile(self.path)
+            return
         except ValueError:
             # Not JSON or not UTF-8 (JSONDecodeError and UnicodeDecodeError
             # are both ValueError). Keep a copy before a save replaces it.
@@ -158,6 +163,10 @@ class HighScores:
                 json.dump(self.scores, f, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
+            if self._unreadable:
+                # It cannot be copied, but the folder's owner can rename it
+                os.replace(path, path + ".bak")
+                self._unreadable = False
             os.replace(tmp_path, path)
         except OSError:
             # scores are a nicety; never crash the game over disk issues

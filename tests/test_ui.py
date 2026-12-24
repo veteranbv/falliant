@@ -18,6 +18,10 @@ from falliant.constants import (
 )
 from falliant.scores import HighScores
 from falliant.ui import (
+    MENU_LEVEL,
+    MENU_MODE,
+    MENU_QUIT,
+    STATE_CONFIRM_QUIT,
     STATE_ENTER_INITIALS,
     STATE_GAME,
     STATE_HIGH_SCORES,
@@ -233,6 +237,65 @@ def test_a_terminal_that_cannot_hide_its_cursor_can_play(ui, monkeypatch):
 
     monkeypatch.setattr(ui_module.curses, "curs_set", fail)
     assert GameUI(FakeScreen()).running
+
+
+@pytest.mark.parametrize("later", ["\n", "n", "q", "\x1b"])
+def test_a_confirmed_quit_is_not_undone_by_a_later_key_of_the_frame(ui, later):
+    start_game(ui).score = 500
+    ui.state = STATE_CONFIRM_QUIT
+    ui.stdscr.type("y" + later)
+    ui._step(ui._read_keys(), FRAME)
+    assert ui.state == STATE_ENTER_INITIALS
+    assert ui.pending["score"] == 500
+
+
+@pytest.mark.parametrize("first", ["n", "q", "\n", "\x1b"])
+def test_a_canceled_quit_is_not_confirmed_by_a_later_key_of_the_frame(ui, first):
+    game = start_game(ui)
+    ui.state = STATE_CONFIRM_QUIT
+    ui.stdscr.type(first + "y")
+    ui._step(ui._read_keys(), FRAME)
+    assert ui.state == STATE_GAME
+    assert ui.game is game
+
+
+def test_a_key_after_start_does_not_act_on_the_menu(ui):
+    ui.stdscr.type("\nq")
+    ui._step(ui._read_keys(), FRAME)
+    assert ui.state == STATE_GAME
+    assert ui.running
+
+
+def test_enter_on_the_mode_line_stays_in_the_menu(ui):
+    ui.menu_index = MENU_MODE
+    ui.stdscr.type("\ns")
+    ui._step(ui._read_keys(), FRAME)
+    assert ui.state == STATE_MENU
+    assert ui.mode == MODE_CLASSIC
+    assert ui.menu_index == MENU_LEVEL
+
+
+def test_a_key_after_quit_does_not_start_a_game(ui):
+    ui.stdscr.type("q\n")
+    ui._step(ui._read_keys(), FRAME)
+    assert not ui.running
+    assert ui.game is None
+
+
+def test_a_key_after_quit_on_the_quit_line_is_ignored(ui):
+    ui.menu_index = MENU_QUIT
+    ui.stdscr.type("\ns\n")
+    ui._step(ui._read_keys(), FRAME)
+    assert not ui.running
+    assert ui.game is None
+
+
+def test_closing_the_high_scores_ignores_later_keys_of_the_frame(ui):
+    ui.state = STATE_HIGH_SCORES
+    ui.stdscr.type("q\t")
+    ui._step(ui._read_keys(), FRAME)
+    assert ui.state == STATE_MENU
+    assert ui.scores_mode == MODE_MODERN
 
 
 def test_a_held_space_bar_drops_one_piece(ui, monkeypatch):

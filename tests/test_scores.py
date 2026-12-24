@@ -3,6 +3,7 @@ Tests for high score persistence.
 """
 
 import json
+import os
 
 import pytest
 
@@ -214,6 +215,61 @@ def test_a_score_whose_save_failed_is_in_the_next_save(tmp_path, monkeypatch):
     saved = HighScores(path=scores.path)
     assert [e["initials"] for e in saved.get(MODE_MODERN)] == ["ONE", "ONE", "TWO"]
     assert [e["initials"] for e in saved.get(MODE_CLASSIC)] == ["NES"]
+
+
+@pytest.fixture
+def unreadable(tmp_path):
+    """A score file that the player owns no read right on, in their own folder."""
+    path = tmp_path / "scores.json"
+    HighScores(path=str(path)).add(MODE_MODERN, "OLD", 9000, 5, 40)
+    path.chmod(0)
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("this account can read every file")
+    return path
+
+
+def test_an_unreadable_file_is_kept_before_a_save_replaces_it(unreadable):
+    backup = unreadable.with_name("scores.json.bak")
+    scores = HighScores(path=str(unreadable))
+    assert scores.get(MODE_MODERN) == []
+    assert not backup.exists(), "starting the game must leave the file alone"
+    scores.add(MODE_MODERN, "NEW", 100, 1, 1)
+    assert HighScores(path=str(unreadable)).best(MODE_MODERN) == 100
+    backup.chmod(0o600)
+    assert HighScores(path=str(backup)).best(MODE_MODERN) == 9000
+
+
+def test_the_file_that_replaced_an_unreadable_one_is_not_moved(unreadable):
+    scores = HighScores(path=str(unreadable))
+    scores.add(MODE_MODERN, "NEW", 100, 1, 1)
+    scores.save()
+    scores.add(MODE_MODERN, "NEW", 200, 1, 2)
+    backup = unreadable.with_name("scores.json.bak")
+    backup.chmod(0o600)
+    assert HighScores(path=str(backup)).best(MODE_MODERN) == 9000
+    assert HighScores(path=str(unreadable)).best(MODE_MODERN) == 200
+
+
+def test_a_file_that_became_readable_again_is_not_moved(unreadable):
+    scores = HighScores(path=str(unreadable))
+    unreadable.chmod(0o600)
+    scores.add(MODE_MODERN, "NEW", 100, 1, 1)
+    saved = HighScores(path=str(unreadable))
+    assert [e["initials"] for e in saved.get(MODE_MODERN)] == ["OLD", "NEW"]
+    assert not unreadable.with_name("scores.json.bak").exists()
+
+
+def test_an_unreadable_file_that_cannot_be_moved_stays(unreadable, monkeypatch):
+    def fail(*args):
+        raise PermissionError("not allowed")
+
+    scores = HighScores(path=str(unreadable))
+    with monkeypatch.context() as patch:
+        patch.setattr("falliant.scores.os.replace", fail)
+        scores.add(MODE_MODERN, "NEW", 100, 1, 1)
+    assert [entry.name for entry in unreadable.parent.iterdir()] == ["scores.json"]
+    unreadable.chmod(0o600)
+    assert HighScores(path=str(unreadable)).best(MODE_MODERN) == 9000
 
 
 def test_a_linked_score_file_stays_a_link(tmp_path):
