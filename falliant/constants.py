@@ -148,3 +148,4 @@ LOCK_RESET_LIMIT = 15  # modern: max moves/rotations that restart the delay
 LINE_CLEAR_DURATION = 0.45  # flash animation before rows collapse
 EVENT_DURATION = 2.0  # how long clear callouts stay on screen
 HARD_DROP_COOLDOWN = 0.25  # ignore repeated hard drops (held spacebar)
+GAME_OVER_HOLD = 1.0  # a key held down from the game must not close GAME OVER

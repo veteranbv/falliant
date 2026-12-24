@@ -10,9 +10,20 @@ import curses
 import pytest
 
 import falliant.ui as ui_module
-from falliant.constants import BOARD_HEIGHT, MODE_MODERN
+from falliant.constants import (
+    BOARD_HEIGHT,
+    GAME_OVER_HOLD,
+    MODE_CLASSIC,
+    MODE_MODERN,
+)
 from falliant.scores import HighScores
-from falliant.ui import STATE_ENTER_INITIALS, STATE_GAME, STATE_MENU, GameUI
+from falliant.ui import (
+    STATE_ENTER_INITIALS,
+    STATE_GAME,
+    STATE_HIGH_SCORES,
+    STATE_MENU,
+    GameUI,
+)
 
 FRAME = 1.0 / 60
 
@@ -34,10 +45,20 @@ class FakeScreen:
         pass
 
 
+class FakeRenderer:
+    small = False
+
+    def __init__(self, stdscr):
+        pass
+
+    def too_small(self):
+        return self.small
+
+
 @pytest.fixture
 def ui(tmp_path, monkeypatch):
     monkeypatch.setattr(ui_module.curses, "curs_set", lambda visibility: None)
-    monkeypatch.setattr(ui_module, "GameRenderer", lambda stdscr: None)
+    monkeypatch.setattr(ui_module, "GameRenderer", FakeRenderer)
     monkeypatch.setattr(
         ui_module, "HighScores", lambda: HighScores(path=str(tmp_path / "scores.json"))
     )
@@ -72,6 +93,7 @@ def test_hard_drop_top_out_still_offers_initials_entry(ui):
     assert game.game_over, "the hard drop should lock and block the next spawn"
     assert ui.game_over_qualifies
 
+    ui._step([], GAME_OVER_HOLD)
     ui._step([ord("x")], FRAME)
     assert ui.state == STATE_ENTER_INITIALS
     assert ui.pending["score"] == game.score
@@ -100,6 +122,7 @@ def test_zero_score_game_over_returns_to_menu(ui):
     assert game.score == 0
     assert not ui.game_over_qualifies
 
+    ui._step([], GAME_OVER_HOLD)
     ui._step([ord("x")], FRAME)
     assert ui.state == STATE_MENU
 
@@ -170,3 +193,72 @@ def test_a_raw_arrow_key_does_not_discard_a_high_score(ui):
     ui._step(ui._read_keys(), FRAME)
     assert ui.state == STATE_ENTER_INITIALS
     assert ui.initials == ["B", "A", "A"]
+
+
+def test_a_held_key_does_not_skip_the_final_score(ui):
+    game = start_game(ui)
+    stack_to_the_spawn_rows(game)
+    ui._step([], 60.0)  # the time before the end does not count
+    ui._step([ord(" ")], FRAME)
+    assert game.game_over
+
+    for _ in range(30):  # half a second of key repeat
+        ui._step([ord("s")], FRAME)
+    assert ui.state == STATE_GAME
+    for _ in range(40):
+        ui._step([ord("s")], FRAME)
+    assert ui.state == STATE_MENU
+
+
+def test_a_game_waits_while_the_terminal_is_too_small(ui):
+    game = start_game(ui)
+    piece = game.current
+    before = (piece.x, piece.y, piece.rotation)
+
+    ui.renderer.small = True
+    for _ in range(4):
+        ui._step([curses.KEY_LEFT, curses.KEY_UP, ord("p")], 60.0)
+    assert (piece.x, piece.y, piece.rotation) == before
+
+    ui.renderer.small = False
+    ui._step([], 60.0)
+    assert game.paused, "the player decides when to go on"
+    ui._step([ord("p")], FRAME)
+    assert not game.paused
+
+
+def test_a_terminal_that_cannot_hide_its_cursor_can_play(ui, monkeypatch):
+    def fail(visibility):
+        raise curses.error("curs_set() returned ERR")
+
+    monkeypatch.setattr(ui_module.curses, "curs_set", fail)
+    assert GameUI(FakeScreen()).running
+
+
+def test_a_held_space_bar_drops_one_piece(ui, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ui_module.time, "monotonic", lambda: clock[0])
+    game = start_game(ui)
+
+    ui._step([ord(" ")], FRAME)
+    second = game.current
+    clock[0] += 0.1
+    ui._step([ord(" ")], FRAME)
+    assert game.current is second
+    clock[0] += 0.2
+    ui._step([ord(" ")], FRAME)
+    assert game.current is not second
+
+
+def test_quitting_saves_a_high_score_under_the_mode_of_the_game(ui):
+    ui.mode = MODE_CLASSIC
+    ui._start_game()
+    ui.game.score = 500
+    ui._step([ord("q")], FRAME)
+    ui._step([ord("y")], FRAME)
+    assert ui.state == STATE_ENTER_INITIALS
+
+    ui._step([ord("h"), ord("n"), ord("k"), ui_module.ENTER_KEYS[0]], FRAME)
+    assert ui.state == STATE_HIGH_SCORES
+    assert [e["initials"] for e in ui.scores.get(MODE_CLASSIC)] == ["HNK"]
+    assert ui.scores.get(MODE_MODERN) == []

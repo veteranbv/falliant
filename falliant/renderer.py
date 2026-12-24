@@ -97,12 +97,12 @@ class GameRenderer:
     # Low-level helpers
 
     def _safe_addstr(self, y: int, x: int, string: str, attr=0):
-        if not 0 <= y < self.height - 1:
+        if not 0 <= y < self.height:
             return
         if x < 0:
             string = string[-x:]
             x = 0
-        max_len = self.width - x - 1
+        max_len = self.width - x - 1  # curses cannot fill the last corner
         if max_len <= 0:
             return
         try:
@@ -180,7 +180,8 @@ class GameRenderer:
             if game.mode == MODE_MODERN
             else "←→ move  ↓ drop  ↑/Z rotate  P pause  Q quit"
         )
-        self._center(self.height - 2, hint)
+        # In 24 rows only the last one is free below the floor of the well
+        self._center(max(self.height - 2, board_y + BOARD_HEIGHT + 2), hint)
 
         if game.game_over:
             self._draw_game_over(game, high_score_pending)
