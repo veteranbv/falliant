@@ -201,6 +201,7 @@ def test_two_running_games_keep_each_others_scores(tmp_path):
 
 def test_a_score_whose_save_failed_is_in_the_next_save(tmp_path, monkeypatch):
     scores = make_scores(tmp_path)
+    scores.add(MODE_MODERN, "ONE", 900, 2, 12)
 
     def fail(*args, **kwargs):
         raise OSError("disk full")
@@ -208,10 +209,10 @@ def test_a_score_whose_save_failed_is_in_the_next_save(tmp_path, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr("falliant.scores.json.dump", fail)
         scores.add(MODE_CLASSIC, "NES", 100, 0, 1)
-        scores.add(MODE_MODERN, "ONE", 900, 2, 12)
+        scores.add(MODE_MODERN, "ONE", 900, 2, 12)  # the same result again
     scores.add(MODE_MODERN, "TWO", 500, 1, 4)
     saved = HighScores(path=scores.path)
-    assert [e["initials"] for e in saved.get(MODE_MODERN)] == ["ONE", "TWO"]
+    assert [e["initials"] for e in saved.get(MODE_MODERN)] == ["ONE", "ONE", "TWO"]
     assert [e["initials"] for e in saved.get(MODE_CLASSIC)] == ["NES"]
 
 

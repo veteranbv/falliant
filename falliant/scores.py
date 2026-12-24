@@ -131,9 +131,16 @@ class HighScores:
         self.scores = {MODE_CLASSIC: [], MODE_MODERN: []}
         self._load()
         for mode, entries in known.items():
-            # Keep what the file does not have: an earlier save may have failed
+            # Keep what the file does not have: an earlier save may have failed.
+            # Two games can end with the same result, so match one for one.
             saved = self.scores[mode]
-            self.scores[mode] = self._top(saved + [e for e in entries if e not in saved])
+            unmatched = list(saved)
+            for entry in entries:
+                if entry in unmatched:
+                    unmatched.remove(entry)
+                else:
+                    saved.append(entry)
+            self.scores[mode] = self._top(saved)
 
     def save(self):
         # Write a temp file beside the target and swap it in, so a crash or a
