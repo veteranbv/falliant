@@ -1,6 +1,81 @@
 """Fixed chrome has to fit the smallest terminal the game allows."""
 
-from falliant.renderer import MIN_WIDTH, attract_strip_layout
+import pytest
+
+from falliant import renderer
+from falliant.constants import BOARD_HEIGHT, BOARD_WIDTH, MODE_CLASSIC, MODE_MODERN
+from falliant.game import GameState
+from falliant.renderer import MIN_HEIGHT, MIN_WIDTH, GameRenderer, attract_strip_layout
+
+
+class FakeScreen:
+    """Keeps what is drawn as rows of text."""
+
+    def __init__(self, height, width):
+        self.size = (height, width)
+
+    def getmaxyx(self):
+        return self.size
+
+    def erase(self):
+        height, width = self.size
+        self.rows = [[" "] * width for _ in range(height)]
+
+    def refresh(self):
+        pass
+
+    def addstr(self, y, x, text, attr=0):
+        height, width = self.size
+        assert y < height - 1 or x + len(text) < width, "curses fails in the last corner"
+        self.rows[y][x : x + len(text)] = text
+
+
+@pytest.fixture
+def draw(monkeypatch):
+    monkeypatch.setattr(renderer.curses, "color_pair", lambda number: 0)
+    monkeypatch.setattr(GameRenderer, "_init_colors", lambda self: None)
+
+    def draw(game, height=MIN_HEIGHT, width=MIN_WIDTH):
+        screen = FakeScreen(height, width)
+        GameRenderer(screen).draw_game(game)
+        return ["".join(row) for row in screen.rows]
+
+    return draw
+
+
+@pytest.mark.parametrize("mode", [MODE_CLASSIC, MODE_MODERN])
+@pytest.mark.parametrize("height", [MIN_HEIGHT, 25, 26, 27, 50])
+def test_the_key_hints_leave_the_floor_of_the_well_alone(draw, height, mode):
+    rows = draw(GameState(mode), height)
+    top = next(y for y, row in enumerate(rows) if "╔" in row)
+    left = rows[top].index("╔")
+    well = [row[left : left + 2 * BOARD_WIDTH + 2] for row in rows[top:]]
+    assert well[0] == "╔" + "═" * 2 * BOARD_WIDTH + "╗"
+    assert all(row[0] == row[-1] == "║" for row in well[1 : BOARD_HEIGHT + 1])
+    assert well[BOARD_HEIGHT + 1] == "╚" + "═" * 2 * BOARD_WIDTH + "╝"
+    assert [y for y, row in enumerate(rows) if row.strip().endswith("Q quit")] == [
+        max(height - 2, top + BOARD_HEIGHT + 2)
+    ]
+
+
+def test_a_paused_well_is_blank(draw):
+    game = GameState(MODE_CLASSIC)
+    game.board[BOARD_HEIGHT - 1][0] = 1
+    assert any("║[]" in row for row in draw(game, height=30))
+    game.toggle_pause()
+    rows = draw(game, height=30)
+    assert not any("║[]" in row for row in rows)
+    assert any("PAUSED" in row for row in rows)
+
+
+def test_a_message_wider_than_the_terminal_is_cut_off():
+    screen = FakeScreen(3, 20)
+    small = GameRenderer.__new__(GameRenderer)  # no colors without a terminal
+    small.stdscr = screen
+    small.resize()
+    assert small.too_small()
+    small.draw_too_small()
+    assert "".join(screen.rows[2]) == "s at least 60x24 (c "
 
 
 def test_menu_piece_strip_fits_the_minimum_terminal():

@@ -12,6 +12,7 @@ from typing import List, Optional
 
 from .constants import (
     FRAMERATE,
+    GAME_OVER_HOLD,
     HARD_DROP_COOLDOWN,
     LEVEL_RANGE,
     MODE_CLASSIC,
@@ -46,7 +47,10 @@ class GameUI:
 
     def __init__(self, stdscr):
         self.stdscr = stdscr
-        curses.curs_set(0)
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass  # not every terminal can hide its cursor
         stdscr.nodelay(True)
         stdscr.keypad(True)
 
@@ -57,6 +61,7 @@ class GameUI:
 
         self.game: Optional[GameState] = None
         self.game_over_qualifies = False
+        self._game_over_time = 0.0
         # No drop yet: -inf, not 0.0, because the monotonic clock can itself
         # be near zero and would make the first drop look like a repeat
         self._last_hard_drop = float("-inf")
@@ -150,7 +155,7 @@ class GameUI:
         if game is None:
             return
         if game.game_over:
-            if keys:
+            if keys and self._game_over_time >= GAME_OVER_HOLD:
                 if self.game_over_qualifies:
                     self._begin_initials()
                 else:
@@ -304,6 +309,12 @@ class GameUI:
 
     def _step(self, keys: List[int], dt: float):
         """Advance one frame: route input, then run the game clock."""
+        if self.state == STATE_GAME and self.renderer.too_small():
+            # Nobody can play what the screen does not show
+            if self.game and not self.game.paused:
+                self.game.toggle_pause()
+            return
+
         # A game can end from a keypress (a hard drop that tops out) as well
         # as from the clock, so note the game before input is handled. The
         # identity check keeps a finished game from masking a new one.
@@ -325,7 +336,9 @@ class GameUI:
             if self.game is not game_before:
                 was_over = False
             self.game.update(dt)
+            self._game_over_time += dt
             if self.game.game_over and not was_over:
+                self._game_over_time = 0.0
                 self.game_over_qualifies = self.scores.qualifies(
                     self.game.mode, self.game.score
                 )

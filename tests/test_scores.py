@@ -241,3 +241,18 @@ def test_only_an_absolute_xdg_data_home_is_used(monkeypatch, value, base):
     if value is not None:
         monkeypatch.setenv("XDG_DATA_HOME", value)
     assert default_scores_path() == f"{base}/falliant/high_scores.json"
+
+
+def test_score_folder_on_windows_and_macos(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/player")
+    monkeypatch.setenv("APPDATA", "/appdata")
+    with monkeypatch.context() as patch:
+        patch.setattr("falliant.scores.sys.platform", "win32")
+        patch.setattr("falliant.scores.os.name", "nt")
+        windows = default_scores_path()
+    monkeypatch.setattr("falliant.scores.sys.platform", "darwin")
+    macos = default_scores_path()
+    assert windows == "/appdata/falliant/high_scores.json"
+    assert macos == (
+        "/home/player/Library/Application Support/falliant/high_scores.json"
+    )

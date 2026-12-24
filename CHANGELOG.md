@@ -20,6 +20,18 @@
   a row the piece has not reached before gives it a fresh delay.
 - Classic: a clear that reaches a new level is paid at that level, as on
   the NES. It was paid at the old one.
+- In a terminal of 24 rows, the usual size, the key hints no longer cover
+  the floor of the well.
+- A game pauses when the terminal gets too small to show it. It used to go
+  on unseen until it was over.
+- The game starts in color terminals that cannot hide the cursor.
+- GAME OVER stays for at least a second. A key still held down from the
+  game used to close it at once.
+
+### Changed
+
+- Building the package needs setuptools 77 or newer. The license field
+  already needed it, but the build file asked for 61.
 
 ## 2.0.1 (2026-12-23)
 
