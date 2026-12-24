@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Two games open at the same time no longer erase each other's high scores.
+  Each one used to write back the list it had read at its start.
+- Arrow keys work in terminals that send them in the form curses does not
+  expect. There they moved the piece the wrong way, and on the initials
+  screen they discarded the score.
+- Pressing Q in the same instant as the drop that ends the game no longer
+  loses the high score.
+- A high score file that is a link stays a link. 2.0.1 replaced it with a
+  plain file.
+- An empty or relative `XDG_DATA_HOME` is ignored, as the XDG spec asks.
+  Scores went to the current directory.
+
 ## 2.0.1 (2026-12-23)
 
 ### Fixed
