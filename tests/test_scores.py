@@ -4,8 +4,10 @@ Tests for high score persistence.
 
 import json
 
+import pytest
+
 from falliant.constants import MODE_CLASSIC, MODE_MODERN
-from falliant.scores import MAX_SCORES, HighScores
+from falliant.scores import MAX_SCORES, HighScores, default_scores_path
 
 
 def make_scores(tmp_path):
@@ -185,3 +187,57 @@ def test_save_leaves_no_temp_files(tmp_path):
     for i in range(3):
         scores.add(MODE_CLASSIC, "AAA", 100 + i, 1, 1)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["scores.json"]
+
+
+def test_two_running_games_keep_each_others_scores(tmp_path):
+    first, second = make_scores(tmp_path), make_scores(tmp_path)
+    second.add(MODE_MODERN, "TWO", 900, 2, 12)
+    first.add(MODE_CLASSIC, "NES", 100, 0, 1)
+    first.add(MODE_MODERN, "ONE", 500, 1, 4)
+    saved = HighScores(path=first.path)
+    assert [e["initials"] for e in saved.get(MODE_MODERN)] == ["TWO", "ONE"]
+    assert [e["initials"] for e in saved.get(MODE_CLASSIC)] == ["NES"]
+
+
+def test_a_score_whose_save_failed_is_in_the_next_save(tmp_path, monkeypatch):
+    scores = make_scores(tmp_path)
+    scores.add(MODE_MODERN, "ONE", 900, 2, 12)
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("falliant.scores.json.dump", fail)
+        scores.add(MODE_CLASSIC, "NES", 100, 0, 1)
+        scores.add(MODE_MODERN, "ONE", 900, 2, 12)  # the same result again
+    scores.add(MODE_MODERN, "TWO", 500, 1, 4)
+    saved = HighScores(path=scores.path)
+    assert [e["initials"] for e in saved.get(MODE_MODERN)] == ["ONE", "ONE", "TWO"]
+    assert [e["initials"] for e in saved.get(MODE_CLASSIC)] == ["NES"]
+
+
+def test_a_linked_score_file_stays_a_link(tmp_path):
+    synced = tmp_path / "synced" / "scores.json"
+    link = tmp_path / "scores.json"
+    link.symlink_to(synced)
+    HighScores(path=str(link)).add(MODE_MODERN, "HNK", 5000, 3, 22)
+    assert link.is_symlink()
+    assert HighScores(path=str(synced)).best(MODE_MODERN) == 5000
+
+
+@pytest.mark.parametrize(
+    ("value", "base"),
+    [
+        (None, "/home/player/.local/share"),
+        ("", "/home/player/.local/share"),
+        ("relative", "/home/player/.local/share"),
+        ("/data", "/data"),
+    ],
+)
+def test_only_an_absolute_xdg_data_home_is_used(monkeypatch, value, base):
+    monkeypatch.setattr("falliant.scores.sys.platform", "linux")
+    monkeypatch.setenv("HOME", "/home/player")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    if value is not None:
+        monkeypatch.setenv("XDG_DATA_HOME", value)
+    assert default_scores_path() == f"{base}/falliant/high_scores.json"

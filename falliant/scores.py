@@ -26,9 +26,10 @@ def default_scores_path() -> str:
     elif os.name == "nt":
         base = os.environ.get("APPDATA", home)
     else:
-        base = os.environ.get(
-            "XDG_DATA_HOME", os.path.join(home, ".local", "share")
-        )
+        # The XDG spec says to ignore a value that is empty or not absolute
+        base = os.environ.get("XDG_DATA_HOME", "")
+        if not os.path.isabs(base):
+            base = os.path.join(home, ".local", "share")
     return os.path.join(base, "falliant", "high_scores.json")
 
 
@@ -118,13 +119,35 @@ class HighScores:
             if any(k in entry and entry[k] != v for k, v in clean.items()):
                 lost = True
             valid.append(clean)
-        valid.sort(key=lambda e: e["score"], reverse=True)
-        return valid[:MAX_SCORES], lost
+        return cls._top(valid), lost
+
+    @staticmethod
+    def _top(entries: List[dict]) -> List[dict]:
+        return sorted(entries, key=lambda e: e["score"], reverse=True)[:MAX_SCORES]
+
+    def _reload(self):
+        """Take in the scores that another running game has saved meanwhile."""
+        known = self.scores
+        self.scores = {MODE_CLASSIC: [], MODE_MODERN: []}
+        self._load()
+        for mode, entries in known.items():
+            # Keep what the file does not have: an earlier save may have failed.
+            # Two games can end with the same result, so match one for one.
+            saved = self.scores[mode]
+            unmatched = list(saved)
+            for entry in entries:
+                if entry in unmatched:
+                    unmatched.remove(entry)
+                else:
+                    saved.append(entry)
+            self.scores[mode] = self._top(saved)
 
     def save(self):
         # Write a temp file beside the target and swap it in, so a crash or a
-        # full disk mid-write leaves the previous scores intact.
-        directory = os.path.dirname(self.path) or "."
+        # full disk mid-write leaves the previous scores intact. If the path is
+        # a link, swap the file it points to and leave the link alone.
+        path = os.path.realpath(self.path)
+        directory = os.path.dirname(path)
         tmp_path = None
         try:
             os.makedirs(directory, exist_ok=True)
@@ -135,7 +158,7 @@ class HighScores:
                 json.dump(self.scores, f, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp_path, self.path)
+            os.replace(tmp_path, path)
         except OSError:
             # scores are a nicety; never crash the game over disk issues
             if tmp_path is not None:
@@ -158,15 +181,13 @@ class HighScores:
         return len(entries) < MAX_SCORES or score > entries[-1]["score"]
 
     def add(self, mode: str, initials: str, score: int, level: int, lines: int):
-        self.scores[mode].append(
-            {
-                "initials": initials,
-                "score": score,
-                "level": level,
-                "lines": lines,
-                "date": time.strftime("%Y-%m-%d"),
-            }
-        )
-        self.scores[mode].sort(key=lambda e: e["score"], reverse=True)
-        del self.scores[mode][MAX_SCORES:]
+        self._reload()
+        entry = {
+            "initials": initials,
+            "score": score,
+            "level": level,
+            "lines": lines,
+            "date": time.strftime("%Y-%m-%d"),
+        }
+        self.scores[mode] = self._top(self.scores[mode] + [entry])
         self.save()

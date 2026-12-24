@@ -30,6 +30,16 @@ ENTER_KEYS = (10, 13, curses.KEY_ENTER)
 KEY_ESC = 27
 MAX_KEYS_PER_FRAME = 16
 
+# Some terminals send an arrow key in the form that curses does not expect, and
+# curses then hands over its bytes: ESC, "[" or "O", and one of these letters
+RAW_ARROW_STARTS = ([KEY_ESC, ord("[")], [KEY_ESC, ord("O")])
+RAW_ARROWS = {
+    ord("A"): curses.KEY_UP,
+    ord("B"): curses.KEY_DOWN,
+    ord("C"): curses.KEY_RIGHT,
+    ord("D"): curses.KEY_LEFT,
+}
+
 
 class GameUI:
     """Runs the game loop and routes input to the active screen."""
@@ -68,7 +78,8 @@ class GameUI:
     def _read_keys(self) -> List[int]:
         """Drain all pending input for this frame."""
         keys: List[int] = []
-        while len(keys) < MAX_KEYS_PER_FRAME:
+        # Past the limit, finish a sequence that has started
+        while len(keys) < MAX_KEYS_PER_FRAME or KEY_ESC in keys[-2:]:
             key = self.stdscr.getch()
             if key == -1:
                 break
@@ -76,6 +87,8 @@ class GameUI:
                 self.renderer.resize()
                 continue
             keys.append(key)
+            if key in RAW_ARROWS and keys[-3:-1] in RAW_ARROW_STARTS:
+                keys[-3:] = [RAW_ARROWS[key]]
         return keys
 
     @staticmethod
@@ -145,6 +158,8 @@ class GameUI:
             return
 
         for key in keys:
+            if game.game_over:
+                return  # an earlier key of this frame ended the game
             if key == curses.KEY_LEFT or self._is(key, "a"):
                 game.move_left()
             elif key == curses.KEY_RIGHT or self._is(key, "d"):
