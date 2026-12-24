@@ -74,6 +74,10 @@ class GameRenderer:
 
     def _init_colors(self):
         curses.start_color()
+        if not curses.has_colors():
+            # start_color() lets this pass, and init_pair() below then raises
+            # ValueError, not curses.error, since Python 3.10
+            raise curses.error("this terminal has no color")
         # L-piece is orange when the terminal has 256 colors, white otherwise
         orange = 208 if curses.COLORS >= 256 else curses.COLOR_WHITE
         piece_colors = [
