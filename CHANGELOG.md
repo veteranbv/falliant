@@ -15,6 +15,11 @@
   plain file.
 - An empty or relative `XDG_DATA_HOME` is ignored, as the XDG spec asks.
   Scores went to the current directory.
+- Modern: turning a piece on the stack, or stepping it on and off a ledge,
+  no longer keeps it up forever. The lock delay restarts 15 times, and only
+  a row the piece has not reached before gives it a fresh delay.
+- Classic: a clear that reaches a new level is paid at that level, as on
+  the NES. It was paid at the old one.
 
 ## 2.0.1 (2026-12-23)
 

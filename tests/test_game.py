@@ -9,15 +9,21 @@ import pytest
 from falliant.constants import (
     BOARD_HEIGHT,
     BOARD_WIDTH,
+    KICKS_I,
+    KICKS_JLSTZ,
     LINE_CLEAR_DURATION,
     LOCK_DELAY,
     MODE_CLASSIC,
     MODE_MODERN,
+    PIECE_BOX_SIZE,
+    PIECE_CELLS,
     PIECE_I,
     PIECE_J,
+    PIECE_L,
     PIECE_O,
     PIECE_S,
     PIECE_T,
+    PIECE_Z,
 )
 from falliant.game import GameState
 from falliant.piece import Piece
@@ -64,6 +70,34 @@ def test_classic_randomizer_stays_in_range():
         assert 0 <= game._next_kind() <= 6
 
 
+class Rolls:
+    """Stands in for the random source and hands out these numbers."""
+
+    def __init__(self, *numbers):
+        self.numbers = list(numbers)
+
+    def randrange(self, sides):
+        number = self.numbers.pop(0)
+        assert number < sides
+        return number
+
+
+@pytest.mark.parametrize(
+    ("numbers", "kinds"),
+    [
+        ((3, 5), [3, 5]),  # a new kind is taken as it is
+        ((3, 3, 5), [3, 5]),  # a repeat is rolled again
+        ((3, 3, 3), [3, 3]),  # but only once, so repeats stay possible
+        ((3, 7, 5), [3, 5]),  # 7 is not a piece and is rolled again
+    ],
+)
+def test_classic_randomizer_rolls_again_once(numbers, kinds):
+    rolls = Rolls(*numbers)
+    game = GameState(MODE_CLASSIC, 0, rolls)
+    assert [game.current.kind, *game.next_queue] == kinds
+    assert rolls.numbers == []
+
+
 def test_preview_counts():
     assert len(make_game(MODE_MODERN).next_queue) == 3
     assert len(make_game(MODE_CLASSIC).next_queue) == 1
@@ -86,6 +120,67 @@ def test_counterclockwise_rotation():
     set_piece(game, PIECE_T, 0, x=4, y=5)
     assert game.rotate(clockwise=False)
     assert game.current.rotation == 3
+
+
+# How each piece spawns. Its other states follow by turning it clockwise.
+SPAWN_SHAPES = {
+    PIECE_I: ("....", "####"),
+    PIECE_O: ("##", "##"),
+    PIECE_T: (".#.", "###"),
+    PIECE_J: ("#..", "###"),
+    PIECE_L: ("..#", "###"),
+    PIECE_S: (".##", "##."),
+    PIECE_Z: ("##.", ".##"),
+}
+
+
+@pytest.mark.parametrize("kind", SPAWN_SHAPES)
+def test_piece_shapes_and_spawn_column(kind):
+    rows = SPAWN_SHAPES[kind]
+    cells = {(x, y) for y, row in enumerate(rows) for x in range(4) if row[x : x + 1] == "#"}
+    for state in PIECE_CELLS[kind]:
+        assert set(state) == cells
+        cells = {(PIECE_BOX_SIZE[kind] - 1 - y, x) for x, y in cells}
+
+    game = make_game()
+    game._spawn(kind)
+    assert min(x for x, _ in game.current.cells()) == (4 if kind == PIECE_O else 3)
+
+
+# SRS is published as five offsets per rotation state, with y pointing up.
+# A kick is the offset of the old state minus the offset of the new one,
+# counted from the first of the five.
+SRS_OFFSETS_JLSTZ = (
+    ((0, 0), (0, 0), (0, 0), (0, 0), (0, 0)),
+    ((0, 0), (1, 0), (1, -1), (0, 2), (1, 2)),
+    ((0, 0), (0, 0), (0, 0), (0, 0), (0, 0)),
+    ((0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)),
+)
+SRS_OFFSETS_I = (
+    ((0, 0), (-1, 0), (2, 0), (-1, 0), (2, 0)),
+    ((-1, 0), (0, 0), (0, 0), (0, 1), (0, -2)),
+    ((-1, 1), (1, 1), (-2, 1), (1, 0), (-2, 0)),
+    ((0, 1), (0, 1), (0, 1), (0, -1), (0, 2)),
+)
+
+
+@pytest.mark.parametrize(
+    ("kicks", "offsets"),
+    [(KICKS_JLSTZ, SRS_OFFSETS_JLSTZ), (KICKS_I, SRS_OFFSETS_I)],
+)
+def test_wall_kicks_follow_from_the_srs_offsets(kicks, offsets):
+    assert len(kicks) == 8
+    for (old, new), tries in kicks.items():
+        steps = [(a[0] - b[0], b[1] - a[1]) for a, b in zip(offsets[old], offsets[new])]
+        x, y = steps[0]
+        assert tries == tuple((dx - x, dy - y) for dx, dy in steps), (old, new)
+
+
+def test_i_piece_uses_its_own_kicks():
+    game = make_game(MODE_MODERN)
+    set_piece(game, PIECE_I, 1, x=-2, y=10)  # upright in column 0
+    assert game.rotate()
+    assert (game.current.x, game.current.y) == (0, 10)
 
 
 def test_o_piece_never_rotates():
@@ -149,6 +244,49 @@ def test_classic_single_scores_nes_style():
     assert game.score == 40  # 40 x (level 0 + 1)
 
 
+@pytest.mark.parametrize(
+    ("mode", "lines", "tspin", "points"),
+    [
+        (MODE_CLASSIC, 1, None, 40 * 6),  # classic: x (level + 1)
+        (MODE_CLASSIC, 2, None, 100 * 6),
+        (MODE_CLASSIC, 3, None, 300 * 6),
+        (MODE_CLASSIC, 4, None, 1200 * 6),
+        (MODE_MODERN, 1, None, 100 * 5),  # modern: x level
+        (MODE_MODERN, 2, None, 300 * 5),
+        (MODE_MODERN, 3, None, 500 * 5),
+        (MODE_MODERN, 4, None, 800 * 5),
+        (MODE_MODERN, 1, "mini", 200 * 5),
+        (MODE_MODERN, 2, "mini", 400 * 5),
+        (MODE_MODERN, 1, "full", 800 * 5),
+        (MODE_MODERN, 2, "full", 1200 * 5),
+        (MODE_MODERN, 3, "full", 1600 * 5),
+    ],
+)
+def test_points_for_a_clear_at_level_5(mode, lines, tspin, points):
+    game = make_game(mode, level=5)
+    game._score_clear(lines, tspin)
+    assert game.score == points
+
+
+def test_classic_pays_a_clear_at_the_level_it_reaches():
+    # NES raises the level before it adds the points
+    game = make_game(MODE_CLASSIC, level=0)
+    game.lines_cleared = 9
+    game._score_clear(1, None)
+    assert game.level == 1
+    assert game.score == 80  # 40 x (level 1 + 1)
+
+
+@pytest.mark.parametrize(("tspin", "points"), [(None, 100), ("full", 800)])
+def test_modern_pays_a_clear_at_the_level_before_it(tspin, points):
+    game = make_game(MODE_MODERN, level=1)
+    game.lines_cleared = 8
+    game._score_clear(1, None)
+    game._score_clear(1, tspin)
+    assert game.level == 2
+    assert game.score == 100 + points + 50  # the 50 is the combo
+
+
 def test_falliant_four_line_clear():
     game = make_game(MODE_CLASSIC, level=0)
     for y in range(16, 20):
@@ -201,6 +339,24 @@ def test_modern_combo_bonus():
     game.hard_drop()
     assert game.combo == 1
     assert game.score - before == 100 + 50  # single + combo x1, level 1
+
+
+def test_modern_combo_grows_with_the_level_and_ends_without_a_clear():
+    game = make_game(MODE_MODERN, level=3)
+    game._score_clear(1, None)
+    game._score_clear(1, None)
+    assert game.score == 300 + 300 + 50 * 3
+    set_piece(game, PIECE_O, 0, x=4, y=18)
+    game._lock_piece()  # clears nothing
+    game._score_clear(1, None)
+    assert game.score == 750 + 300
+
+
+def test_modern_back_to_back_ends_with_a_plain_clear():
+    game = make_game(MODE_MODERN, level=1)
+    for lines in (4, 1, 4):
+        game._score_clear(lines, None)
+    assert game.score == 800 + (100 + 50) + (800 + 100)  # no x1.5, two combos
 
 
 def test_perfect_clear_bonus():
@@ -285,6 +441,41 @@ def test_tspin_needs_three_corners():
     assert game.score == before
 
 
+@pytest.mark.parametrize("rotation", range(4))
+@pytest.mark.parametrize(
+    ("free_corner", "kick", "points"),
+    [("back", 0, 400), ("front", 0, 100), ("front", 4, 400)],
+)
+def test_tspin_is_full_or_mini(rotation, free_corner, kick, points):
+    # The corners beside the tip of a T that points up, right, down or left
+    front = [
+        {(0, 0), (2, 0)},
+        {(2, 0), (2, 2)},
+        {(0, 2), (2, 2)},
+        {(0, 0), (0, 2)},
+    ][rotation]
+    corners = {(0, 0), (2, 0), (0, 2), (2, 2)}
+    game = make_game(MODE_MODERN, level=1)
+    set_piece(game, PIECE_T, rotation, x=4, y=10)
+    free = min(front if free_corner == "front" else corners - front)
+    for x, y in corners - {free}:
+        game.board[10 + y][4 + x] = 1
+    game._last_action_rotation = True
+    game._last_kick_index = kick  # the last SRS kick always makes it full
+    game._lock_piece()
+    assert game.score == points
+
+
+def test_tspin_is_lost_when_the_piece_falls_after_the_turn():
+    game = make_game(MODE_MODERN, level=1)
+    game.board[19][1] = 1
+    set_piece(game, PIECE_T, 1, x=-1, y=16)  # along the wall, three corners taken
+    game._last_action_rotation = True
+    game.hard_drop()
+    assert game.score == 2  # one row of hard drop
+    assert game.event is None
+
+
 # ----------------------------------------------------------------------
 # Hold
 
@@ -345,6 +536,62 @@ def test_modern_move_resets_lock_delay():
     assert all(cell == 0 for cell in game.board[19])  # still not locked
     game.update(0.2)
     assert any(game.board[19])  # 0.6s without a reset: locked
+
+
+def play_until_locked(game, action, frame, limit=60.0):
+    """Repeat the action every frame; return the seconds until the lock."""
+    piece, seconds = game.current, 0.0
+    while game.current is piece and seconds < limit:
+        action()
+        game.update(frame)
+        seconds += frame
+    return seconds
+
+
+@pytest.mark.parametrize("level", [1, 15])
+@pytest.mark.parametrize("kind", [PIECE_I, PIECE_T, PIECE_S])
+def test_turning_does_not_keep_a_piece_up_forever(kind, level):
+    # Every few turns a kick lifts the piece and it falls back
+    game = make_game(MODE_MODERN, level=level)
+    set_piece(game, kind, 0, x=3, y=17)
+    assert play_until_locked(game, game.rotate, frame=0.1) < 10
+
+
+def test_stepping_off_a_ledge_does_not_keep_a_piece_up_forever():
+    game = make_game(MODE_MODERN, level=1)
+    fill_row(game, 18, skip_columns=(5, 6))
+    set_piece(game, PIECE_O, 0, x=4, y=16)
+    moves = iter([game.move_right, game.move_left] * 2000)
+    assert play_until_locked(game, lambda: next(moves)(), frame=1 / 60) < 10
+
+
+def test_a_row_it_has_not_reached_gives_the_whole_lock_delay_back():
+    game = make_game(MODE_MODERN, level=1)
+    game.hard_drop()  # the piece before this one went down to the floor
+    for y in range(12, 20):
+        fill_row(game, y, skip_columns=range(5, 10) if y < 16 else (9,))
+    game._spawn(PIECE_O)
+    piece = game.current
+    piece.x, piece.y = 3, 9
+    game.soft_drop()  # onto the ledge at row 12
+    for _ in range(8):  # more moves than the delay restarts for
+        assert game.move_left() and game.move_right()
+    assert game.move_right() and game.move_right()  # over the edge
+    while game.soft_drop():
+        pass
+    game.update(0.4)
+    assert game.move_right()
+    game.update(0.4)
+    assert game.current is piece
+
+
+def test_soft_drop_restarts_the_gravity_timer():
+    game = make_game(MODE_MODERN, level=1)
+    set_piece(game, PIECE_T, 0, x=3, y=0)
+    game.update(0.9)
+    game.soft_drop()
+    game.update(0.9)
+    assert game.current.y == 1
 
 
 def test_classic_locks_on_gravity_tick_at_floor():
@@ -412,6 +659,23 @@ def test_starting_level_clamped_to_mode_range():
     assert make_game(MODE_CLASSIC, level=25).level == 19
     assert make_game(MODE_MODERN, level=0).level == 1
     assert make_game(MODE_MODERN, level=99).level == 15
+
+
+def test_classic_gravity_is_the_nes_table():
+    frames = [48, 43, 38, 33, 28, 23, 18, 13, 8, 6, 5, 5, 5, 4, 4, 4, 3, 3, 3]
+    frames += [2] * 10 + [1, 1]  # level 29 is the kill screen
+    game = make_game(MODE_CLASSIC)
+    for level, expected in enumerate(frames):
+        game.level = level
+        assert game._seconds_per_row() == pytest.approx(expected / 60), level
+
+
+def test_modern_gravity_is_the_guideline_curve():
+    game = make_game(MODE_MODERN)
+    curve = {1: 1.0, 2: 0.793, 5: 0.3552, 10: 0.0642, 15: 0.0071, 30: 0.0071}
+    for level, seconds in curve.items():
+        game.level = level
+        assert game._seconds_per_row() == pytest.approx(seconds, abs=0.0001), level
 
 
 def test_gravity_speeds_up_with_level():

@@ -92,6 +92,7 @@ class GameState:
         self._grounded = False
         self._lock_timer = 0.0
         self._lock_resets = 0
+        self._lowest_row = 0
         self._last_action_rotation = False
         self._last_kick_index = 0
 
@@ -139,6 +140,7 @@ class GameState:
         self._gravity_accum = 0.0
         self._lock_timer = 0.0
         self._lock_resets = 0
+        self._lowest_row = 0
         self._last_action_rotation = False
         self._grounded = False
         if self._collides(piece):
@@ -161,16 +163,18 @@ class GameState:
         piece = self.current
         assert piece is not None
         piece.y += 1
-        grounded = self._collides(piece)
+        self._grounded = self._collides(piece)
         piece.y -= 1
-        if grounded and not self._grounded:
-            self._lock_timer = 0.0
-        self._grounded = grounded
 
-    def _after_successful_action(self, moved_down: bool):
+    def _after_successful_action(self):
         was_grounded = self._grounded
         self._update_grounded()
-        if moved_down:
+        assert self.current is not None
+        lowest = max(y for _, y in self.current.cells())
+        if lowest > self._lowest_row:
+            # Only a row it has not reached before gives the piece a fresh
+            # lock delay. A kick can lift it, and falling back is no progress.
+            self._lowest_row = lowest
             self._lock_timer = 0.0
             self._lock_resets = 0
         elif was_grounded and self._lock_resets < LOCK_RESET_LIMIT:
@@ -200,7 +204,7 @@ class GameState:
             piece.y -= dy
             return False
         self._last_action_rotation = False
-        self._after_successful_action(moved_down=dy > 0)
+        self._after_successful_action()
         return True
 
     def move_left(self) -> bool:
@@ -260,7 +264,7 @@ class GameState:
             if not self._collides(piece):
                 self._last_action_rotation = True
                 self._last_kick_index = index
-                self._after_successful_action(moved_down=False)
+                self._after_successful_action()
                 return True
             piece.x -= dx
             piece.y -= dy
@@ -403,16 +407,19 @@ class GameState:
         if tspin == "mini" and lines >= 3:
             tspin = "full"  # a mini triple is not possible; treat as full
 
+        level = self.level
+        self.lines_cleared += lines
+        self._update_level()
+
         if self.mode == MODE_CLASSIC:
-            factor = self.level + 1
-            points = CLASSIC_LINE_SCORES[lines] * factor
+            # NES raises the level first, so a clear that reaches a new
+            # level is already paid at that level
+            points = CLASSIC_LINE_SCORES[lines] * (self.level + 1)
+        elif tspin:
+            table = TSPIN_MINI_SCORES if tspin == "mini" else TSPIN_SCORES
+            points = table[lines] * level
         else:
-            factor = self.level
-            if tspin:
-                table = TSPIN_MINI_SCORES if tspin == "mini" else TSPIN_SCORES
-                points = table[lines] * factor
-            else:
-                points = MODERN_LINE_SCORES[lines] * factor
+            points = MODERN_LINE_SCORES[lines] * level
 
         b2b_applied = False
         if self.mode == MODE_MODERN:
@@ -423,11 +430,9 @@ class GameState:
             self.back_to_back = difficult
             self.combo += 1
             if self.combo >= 1:
-                points += COMBO_SCORE * self.combo * self.level
+                points += COMBO_SCORE * self.combo * level
 
         self.score += points
-        self.lines_cleared += lines
-        self._update_level()
 
         text = None
         if tspin:
