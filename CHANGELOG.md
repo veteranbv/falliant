@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.0.3 (2026-12-25)
+
+### Fixed
+
+- Terminals without color, such as `vt100` and `dumb`, show the color-terminal
+  message instead of ending with a traceback on Python 3.10 and newer.
+- Unrecognized escape sequences in terminals like tmux, such as arrows pressed
+  with Shift, Ctrl, or Alt, are ignored instead of discarding a high score on
+  the initials screen or moving pieces unexpectedly.
+- Classic: S, Z, and I now rotate around the NES cells, pieces start in the
+  NES columns, T, J, and L start flat side up (both on the board and in the
+  next-piece preview), turned pieces may extend above the top row, and soft
+  drop waits for a new Down press on each piece.
+- Modern: perfect clears pay by line count (800 / 1200 / 1800 / 2000 x level,
+  or 3200 x level for a back-to-back four-line clear) using the level before
+  the clear, and the bonus is added with the line score instead of after the
+  clear flash.
+- The high score screen shows an error line when the score file cannot be
+  saved, until a save succeeds.
+
 ## 2.0.2 (2026-12-24)
 
 ### Fixed
