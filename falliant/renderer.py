@@ -13,6 +13,7 @@ from typing import Dict, List, Optional
 from .constants import (
     BOARD_HEIGHT,
     BOARD_WIDTH,
+    CLASSIC_SPAWN,
     GAME_NAME,
     MODE_CLASSIC,
     MODE_MODERN,
@@ -129,11 +130,17 @@ class GameRenderer:
         self._safe_addstr(top + inner_height + 1, left, BORDER_BL)
         self._safe_addstr(top + inner_height + 1, left + inner_width + 1, BORDER_BR)
 
-    def _draw_mini_piece(self, kind: int, y: int, x: int, attr_extra=0):
+    def _draw_mini_piece(
+        self, kind: int, y: int, x: int, attr_extra=0, mode: str = MODE_MODERN
+    ):
         """Draw a piece in its spawn orientation at a screen position."""
+        if mode == MODE_CLASSIC:
+            state, _, dy = CLASSIC_SPAWN[kind]
+        else:
+            state, dy = 0, 0
         attr = curses.color_pair(kind + 1) | attr_extra
-        for cx, cy in PIECE_CELLS[kind][0]:
-            self._safe_addstr(y + cy, x + cx * 2, CELL, attr)
+        for cx, cy in PIECE_CELLS[kind][state]:
+            self._safe_addstr(y + cy + dy, x + cx * 2, CELL, attr)
 
     def draw_too_small(self):
         self.stdscr.erase()
@@ -241,7 +248,7 @@ class GameRenderer:
 
         self._safe_addstr(board_y + 7, x, "Next", curses.A_UNDERLINE)
         for i, kind in enumerate(game.next_queue):
-            self._draw_mini_piece(kind, board_y + 8 + i * 3, x + 1)
+            self._draw_mini_piece(kind, board_y + 8 + i * 3, x + 1, mode=game.mode)
 
         if game.mode == MODE_MODERN:
             self._safe_addstr(board_y + 17, x, "Hold", curses.A_UNDERLINE)

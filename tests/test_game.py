@@ -230,6 +230,55 @@ def test_classic_szi_turn_between_two_states_like_on_the_nes(kind, clockwise):
     assert set(game.current.cells()) == lying
 
 
+# Where the NES puts a new T, J or L, and its clockwise turns, as (column,
+# row). Each starts flat side up with its center at (5, 0).
+NES_TJL_TURNS = {
+    PIECE_T: (
+        {(4, 0), (5, 0), (6, 0), (5, 1)},
+        {(5, -1), (4, 0), (5, 0), (5, 1)},
+        {(5, -1), (4, 0), (5, 0), (6, 0)},
+        {(5, -1), (5, 0), (6, 0), (5, 1)},
+    ),
+    PIECE_J: (
+        {(4, 0), (5, 0), (6, 0), (6, 1)},
+        {(5, -1), (5, 0), (4, 1), (5, 1)},
+        {(4, -1), (4, 0), (5, 0), (6, 0)},
+        {(5, -1), (6, -1), (5, 0), (5, 1)},
+    ),
+    PIECE_L: (
+        {(4, 0), (5, 0), (6, 0), (4, 1)},
+        {(4, -1), (5, -1), (5, 0), (5, 1)},
+        {(6, -1), (4, 0), (5, 0), (6, 0)},
+        {(5, -1), (5, 0), (5, 1), (6, 1)},
+    ),
+}
+
+
+@pytest.mark.parametrize("clockwise", [True, False])
+@pytest.mark.parametrize("kind", NES_TJL_TURNS)
+def test_classic_tjl_start_flat_side_up_and_turn_like_on_the_nes(kind, clockwise):
+    game = make_game(MODE_CLASSIC)
+    game._spawn(kind)
+    states = NES_TJL_TURNS[kind]
+    assert set(game.current.cells()) == states[0]
+    order = (1, 2, 3, 0) if clockwise else (3, 2, 1, 0)
+    for idx in order:
+        assert game.rotate(clockwise)
+        assert set(game.current.cells()) == states[idx]
+
+
+@pytest.mark.parametrize(
+    ("kind", "top_row"),
+    [(PIECE_T, {(4, 0)}), (PIECE_J, {(3, 0)}), (PIECE_L, {(5, 0)})],
+)
+def test_modern_tjl_still_start_flat_side_down(kind, top_row):
+    game = make_game(MODE_MODERN)
+    game._spawn(kind)
+    cells = set(game.current.cells())
+    assert {(x, y) for x, y in cells if y == 0} == top_row
+    assert {(x, y) for x, y in cells if y == 1} == {(3, 1), (4, 1), (5, 1)}
+
+
 @pytest.mark.parametrize(
     ("kind", "columns"),
     [(PIECE_O, {4, 5}), (PIECE_T, {4, 5, 6}), (PIECE_J, {4, 5, 6}), (PIECE_L, {4, 5, 6})],
