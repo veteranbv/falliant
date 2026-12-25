@@ -1,11 +1,15 @@
 """Fixed chrome has to fit the smallest terminal the game allows."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from falliant import renderer
 from falliant.constants import BOARD_HEIGHT, BOARD_WIDTH, MODE_CLASSIC, MODE_MODERN
 from falliant.game import GameState
 from falliant.renderer import MIN_HEIGHT, MIN_WIDTH, GameRenderer, attract_strip_layout
+from falliant.scores import MAX_SCORES
+from falliant.ui import STATE_HIGH_SCORES, GameUI
 
 
 class FakeScreen:
@@ -76,6 +80,28 @@ def test_a_message_wider_than_the_terminal_is_cut_off():
     assert small.too_small()
     small.draw_too_small()
     assert "".join(screen.rows[2]) == "s at least 60x24 (c "
+
+
+def test_the_score_screen_says_when_scores_are_not_saved(draw):
+    screen = FakeScreen(MIN_HEIGHT, MIN_WIDTH)
+    ui = GameUI.__new__(GameUI)  # only what drawing the scores needs
+    ui.renderer = GameRenderer(screen)
+    ui.state = STATE_HIGH_SCORES
+    ui.scores_mode = MODE_MODERN
+    entry = {"initials": "AAA", "score": 100, "level": 1, "lines": 0, "date": "2026-01-01"}
+    ui.scores = SimpleNamespace(get=lambda mode: [entry] * MAX_SCORES, save_error="")
+    ui._render()
+    before = ["".join(row) for row in screen.rows]
+    assert sum("AAA" in row for row in before) == MAX_SCORES
+
+    # The longest reason I know of, from Windows
+    ui.scores.save_error = "The system cannot find the path specified"
+    ui._render()
+    after = ["".join(row) for row in screen.rows]
+    line = "Scores not saved: The system cannot find the path specified"
+    changed = [y for y in range(MIN_HEIGHT) if before[y] != after[y]]
+    assert [after[y].strip() for y in changed] == [line]
+    assert not any(before[y].strip() for y in changed)
 
 
 def test_menu_piece_strip_fits_the_minimum_terminal():

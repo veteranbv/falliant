@@ -307,7 +307,7 @@ class GameRenderer:
     # ------------------------------------------------------------------
     # High scores
 
-    def draw_high_scores(self, entries: List[Dict], mode: str):
+    def draw_high_scores(self, entries: List[Dict], mode: str, save_error: str = ""):
         self.stdscr.erase()
         self._center(2, "HIGH SCORES", curses.color_pair(PAIR_TITLE) | curses.A_BOLD)
 
@@ -336,6 +336,8 @@ class GameRenderer:
         else:
             self._center(header_y + 2, "No high scores yet!")
 
+        if save_error:
+            self._center(self.height - 4, f"Scores not saved: {save_error}", curses.A_BOLD)
         self._center(self.height - 2, "←→ switch mode  ESC back")
         self.stdscr.refresh()
 

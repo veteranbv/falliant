@@ -179,8 +179,26 @@ def test_failed_save_keeps_the_previous_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr("falliant.scores.json.dump", fail)
     scores.add(MODE_MODERN, "NEW", 9000, 5, 40)  # must not raise
+    assert scores.save_error == "disk full"
     assert (tmp_path / "scores.json").read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["scores.json"]
+
+
+def test_a_failed_save_leaves_its_reason_until_one_works(tmp_path):
+    in_the_way = tmp_path / "falliant"
+    in_the_way.write_text("a file where the folder should be")
+    scores = HighScores(path=str(in_the_way / "scores.json"))
+    assert scores.save_error == ""
+    scores.add(MODE_MODERN, "AAA", 100, 1, 0)
+    with pytest.raises(OSError) as failure:
+        os.makedirs(in_the_way, exist_ok=True)
+    assert scores.save_error == failure.value.strerror
+
+    in_the_way.unlink()
+    scores.add(MODE_MODERN, "BBB", 200, 1, 0)
+    assert scores.save_error == ""
+    saved = HighScores(path=scores.path).get(MODE_MODERN)
+    assert [entry["initials"] for entry in saved] == ["BBB", "AAA"]
 
 
 def test_save_leaves_no_temp_files(tmp_path):
