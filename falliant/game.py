@@ -24,6 +24,7 @@ from .constants import (
     BOARD_WIDTH,
     CLASSIC_GRAVITY_FRAMES,
     CLASSIC_LINE_SCORES,
+    CLASSIC_SPAWN,
     COMBO_SCORE,
     EVENT_DURATION,
     FRAMERATE,
@@ -135,7 +136,10 @@ class GameState:
         self.can_hold = True
 
     def _spawn(self, kind: int):
-        piece = Piece(kind, 0, (BOARD_WIDTH - PIECE_BOX_SIZE[kind]) // 2, 0)
+        if self.mode == MODE_CLASSIC:
+            piece = Piece(kind, *CLASSIC_SPAWN[kind])
+        else:
+            piece = Piece(kind, 0, (BOARD_WIDTH - PIECE_BOX_SIZE[kind]) // 2, 0)
         self.current = piece
         self._gravity_accum = 0.0
         self._lock_timer = 0.0
@@ -153,9 +157,13 @@ class GameState:
 
     def _collides(self, piece: Piece) -> bool:
         for x, y in piece.cells():
-            if x < 0 or x >= BOARD_WIDTH or y < 0 or y >= BOARD_HEIGHT:
+            if x < 0 or x >= BOARD_WIDTH or y >= BOARD_HEIGHT:
                 return True
-            if self.board[y][x]:
+            if y < 0:
+                # The NES lets a piece stick out above the top, unseen
+                if self.mode == MODE_MODERN:
+                    return True
+            elif self.board[y][x]:
                 return True
         return False
 
@@ -245,8 +253,8 @@ class GameState:
 
         old = piece.rotation
         if self.mode == MODE_CLASSIC and piece.kind in (PIECE_S, PIECE_Z, PIECE_I):
-            # NES S/Z/I only have two orientations
-            new = 1 - old
+            # NES S/Z/I only have two orientations, states 2 and 1
+            new = 3 - old
         else:
             new = (old + (1 if clockwise else 3)) % 4
 

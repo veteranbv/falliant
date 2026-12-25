@@ -93,6 +93,20 @@ PIECE_CELLS = (
     ),
 )
 
+# Classic: the (state, x, y) of a new piece, by kind. The NES starts each one
+# with its center in the column right of the middle. S, Z and I turn between the
+# states 2 and 1, where one cell stays in place, so an S or Z that lies on the
+# stack can still turn: it reaches up, not down.
+CLASSIC_SPAWN = (
+    (2, 3, -2),  # I
+    (0, 4, 0),  # O
+    (0, 4, 0),  # T
+    (0, 4, 0),  # J
+    (0, 4, 0),  # L
+    (2, 4, -1),  # S
+    (2, 4, -1),  # Z
+)
+
 # SRS wall kick offsets, keyed by (from_state, to_state). Values are
 # (dx, dy) with y increasing downward (the guideline tables use y-up,
 # so their y values are negated here). The first kick is always (0, 0).
@@ -148,4 +162,5 @@ LOCK_RESET_LIMIT = 15  # modern: max moves/rotations that restart the delay
 LINE_CLEAR_DURATION = 0.45  # flash animation before rows collapse
 EVENT_DURATION = 2.0  # how long clear callouts stay on screen
 HARD_DROP_COOLDOWN = 0.25  # ignore repeated hard drops (held spacebar)
+KEY_REPEAT_GAP = 0.12  # a held key repeats faster than this
 GAME_OVER_HOLD = 1.0  # a key held down from the game must not close GAME OVER
