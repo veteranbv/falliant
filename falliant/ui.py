@@ -76,6 +76,7 @@ class GameUI:
         # be near zero and would make the first drop look like a repeat
         self._last_hard_drop = float("-inf")
         self._last_down = float("-inf")
+        self._down_presses: List[Optional[Piece]] = []
         self._down_piece: Optional[Piece] = None
 
         self.menu_index = MENU_START
@@ -191,14 +192,7 @@ class GameUI:
             elif key == curses.KEY_RIGHT or self._is(key, "d"):
                 game.move_right()
             elif key == curses.KEY_DOWN or self._is(key, "s"):
-                # A terminal does not say when a key is let go. A new press is
-                # one that comes later than the repeat of a held key would.
-                now = time.monotonic()
-                if now - self._last_down > KEY_REPEAT_GAP:
-                    self._down_piece = game.current
-                self._last_down = now
-                # The NES wants a new press for each piece
-                if game.mode == MODE_MODERN or game.current is self._down_piece:
+                if game.mode == MODE_MODERN or self._is_down_for(game.current):
                     game.soft_drop()
             elif key == curses.KEY_UP or self._is(key, "w", "x"):
                 game.rotate(clockwise=True)
@@ -251,6 +245,25 @@ class GameUI:
             self._begin_initials()
         else:
             self.state = STATE_MENU
+
+    def _is_down_for(self, piece: Optional[Piece]) -> bool:
+        """Whether a Down key was pressed for this piece or is held since another.
+
+        The NES wants a new press for each piece. A terminal does not say when a
+        key is let go. It sends a held key once, waits, and then repeats it fast.
+        """
+        now = time.monotonic()
+        fast = now - self._last_down <= KEY_REPEAT_GAP
+        self._last_down = now
+        if not fast:
+            # A new press, or the first repeat of the one before
+            self._down_presses = self._down_presses[-1:] + [piece]
+            return True
+        if self._down_presses:
+            # The last one was a first repeat if there is one before it
+            self._down_piece = self._down_presses[0]
+            self._down_presses = []
+        return piece is self._down_piece
 
     # ------------------------------------------------------------------
     # High scores and initials

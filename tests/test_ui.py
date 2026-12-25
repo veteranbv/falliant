@@ -373,6 +373,20 @@ def hold_down(ui, clock, seconds, repeat):
         ui._step([curses.KEY_DOWN], 0)
 
 
+def hold_down_until_the_piece_locks(ui, clock, repeat):
+    piece = ui.game.current
+    for _ in range(50):
+        if ui.game.current is not piece:
+            return
+        hold_down(ui, clock, repeat, repeat)
+    pytest.fail("the piece did not lock")
+
+
+def lower_to_the_ground(game):
+    while game.soft_drop() and not game._grounded:
+        pass
+
+
 @pytest.mark.parametrize("repeat", [0.015, 0.033, 0.092])  # 0.092: Linux console
 def test_classic_needs_a_new_press_of_down_for_each_piece(ui, monkeypatch, repeat):
     clock = [100.0]
@@ -380,9 +394,7 @@ def test_classic_needs_a_new_press_of_down_for_each_piece(ui, monkeypatch, repea
     ui.mode = MODE_CLASSIC
     ui._start_game()
     game = ui.game
-    first = game.current
-    while game.current is first:
-        hold_down(ui, clock, repeat, repeat)
+    hold_down_until_the_piece_locks(ui, clock, repeat)
     second = game.current
     top = second.y
     hold_down(ui, clock, 2, repeat)
@@ -411,6 +423,64 @@ def test_down_pressed_before_a_classic_piece_appears_does_not_drop_it(ui, monkey
     clock[0] += 0.13
     ui._step([curses.KEY_DOWN], 0)
     assert game.current.y == top + 1
+
+
+@pytest.mark.parametrize("repeat", [0.015, 0.033, 0.092])
+@pytest.mark.parametrize("wait", [0.2, 0.5])
+def test_down_that_repeats_only_after_the_lock_moves_the_next_piece_one_row(
+    ui, monkeypatch, wait, repeat
+):
+    # A held key waits before its first repeat, which looks like a new press.
+    # The second repeat comes too soon for that.
+    clock = [100.0]
+    monkeypatch.setattr(ui_module.time, "monotonic", lambda: clock[0])
+    ui.mode = MODE_CLASSIC
+    ui._start_game()
+    game = ui.game
+    lower_to_the_ground(game)
+    ui._step([curses.KEY_DOWN], 0)  # locks
+    piece, top = game.current, game.current.y
+    clock[0] += wait - repeat
+    hold_down(ui, clock, 1, repeat)
+    assert (game.current, piece.y) == (piece, top + 1)
+
+    clock[0] += 0.13  # let go, press again and hold
+    ui._step([curses.KEY_DOWN], 0)
+    clock[0] += wait - repeat
+    hold_down(ui, clock, 5 * repeat, repeat)
+    assert piece.y == top + 1 + 1 + 5
+
+
+@pytest.mark.parametrize("wait", [0.1, 0.2, 0.5])
+def test_down_held_for_the_next_classic_piece_drops_it(ui, monkeypatch, wait):
+    clock = [100.0]
+    monkeypatch.setattr(ui_module.time, "monotonic", lambda: clock[0])
+    ui.mode = MODE_CLASSIC
+    ui._start_game()
+    game = ui.game
+    hold_down_until_the_piece_locks(ui, clock, 0.03)
+    piece, top = game.current, game.current.y
+    clock[0] += 0.3
+    ui._step([curses.KEY_DOWN], 0)
+    clock[0] += wait - 0.03
+    hold_down(ui, clock, 0.3, 0.03)
+    assert piece.y == top + 1 + 10
+
+
+def test_taps_and_then_a_held_down_all_move_a_classic_piece(ui, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ui_module.time, "monotonic", lambda: clock[0])
+    ui.mode = MODE_CLASSIC
+    ui._start_game()
+    game = ui.game
+    lower_to_the_ground(game)
+    ui._step([curses.KEY_DOWN], 0)  # locks
+    piece, top = game.current, game.current.y
+    for _ in range(3):
+        clock[0] += 0.2
+        ui._step([curses.KEY_DOWN], 0)
+    hold_down(ui, clock, 0.3, 0.03)
+    assert piece.y == top + 3 + 10
 
 
 def test_the_first_down_of_a_classic_game_counts(ui, monkeypatch):
