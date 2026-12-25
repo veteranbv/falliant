@@ -432,7 +432,52 @@ def test_perfect_clear_bonus():
     finish_clear_animation(game)
     assert all(cell == 0 for row in game.board for cell in row)
     assert game.event == "PERFECT CLEAR!"
-    assert game.score >= 300 + 800  # double + perfect clear at level 1
+
+
+@pytest.mark.parametrize(
+    ("kind", "rotation", "back_to_back", "points"),
+    [
+        (PIECE_I, 0, False, 100 + 800),
+        (PIECE_O, 0, False, 300 + 1200),
+        (PIECE_J, 1, False, 500 + 1800),
+        (PIECE_I, 1, False, 800 + 2000),
+        (PIECE_I, 1, True, 1200 + 3200),
+    ],
+    ids=["one line", "two lines", "three lines", "four lines", "back-to-back four"],
+)
+def test_perfect_clear_pays_by_lines(kind, rotation, back_to_back, points):
+    game = make_game(MODE_MODERN, level=2)
+    game.lines_cleared = 9  # reaches level 3, but level 2 counts
+    game.back_to_back = back_to_back
+    set_piece(game, kind, rotation, x=3, y=0)
+    while game._try_move(0, 1):
+        pass
+    cells = game.current.cells()
+    for y in {y for _, y in cells}:
+        fill_row(game, y, skip_columns=[x for x, row in cells if row == y])
+    game._lock_piece()
+    assert game.score == points * 2  # at once, not after the flash
+    finish_clear_animation(game)
+    assert (game.level, game.score) == (3, points * 2)
+    assert game.event == "PERFECT CLEAR!"
+
+
+def test_perfect_clear_with_a_back_to_back_tspin_pays_by_lines():
+    game = make_game(MODE_MODERN, level=1)
+    game.back_to_back = True
+    game._score_clear(2, "full", perfect=True)
+    assert game.score == 1800 + 1200
+
+
+def test_no_perfect_clear_in_classic():
+    game = make_game(MODE_CLASSIC, level=0)
+    set_piece(game, PIECE_O, 0, x=4, y=18)
+    fill_row(game, 18, skip_columns=(4, 5))
+    fill_row(game, 19, skip_columns=(4, 5))
+    game._lock_piece()
+    finish_clear_animation(game)
+    assert game.score == 100
+    assert game.event is None
 
 
 def test_soft_drop_scores_one_per_cell():

@@ -39,7 +39,8 @@ from .constants import (
     MODE_MODERN,
     MODERN_LINE_SCORES,
     MODERN_SPEED_CAP,
-    PERFECT_CLEAR_SCORE,
+    PERFECT_CLEAR_BACK_TO_BACK_SCORE,
+    PERFECT_CLEAR_SCORES,
     PIECE_BOX_SIZE,
     PIECE_I,
     PIECE_O,
@@ -368,7 +369,8 @@ class GameState:
 
         full_rows = [y for y in range(BOARD_HEIGHT) if all(self.board[y])]
         if full_rows:
-            self._score_clear(len(full_rows), tspin)
+            perfect = all(all(row) or not any(row) for row in self.board)
+            self._score_clear(len(full_rows), tspin, perfect)
             self.clearing_lines = full_rows
             self.clear_timer = LINE_CLEAR_DURATION
             return
@@ -411,7 +413,7 @@ class GameState:
             return "full"
         return "mini"
 
-    def _score_clear(self, lines: int, tspin: Optional[str]):
+    def _score_clear(self, lines: int, tspin: Optional[str], perfect: bool = False):
         if tspin == "mini" and lines >= 3:
             tspin = "full"  # a mini triple is not possible; treat as full
 
@@ -439,6 +441,10 @@ class GameState:
             self.combo += 1
             if self.combo >= 1:
                 points += COMBO_SCORE * self.combo * level
+            if perfect and lines == 4 and b2b_applied:
+                points += PERFECT_CLEAR_BACK_TO_BACK_SCORE * level
+            elif perfect:
+                points += PERFECT_CLEAR_SCORES[lines] * level
 
         self.score += points
 
@@ -466,7 +472,6 @@ class GameState:
         if self.mode == MODE_MODERN and all(
             cell == 0 for row in self.board for cell in row
         ):
-            self.score += PERFECT_CLEAR_SCORE * self.level
             self._set_event("PERFECT CLEAR!")
         self._spawn_from_queue()
 
