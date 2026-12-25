@@ -7,6 +7,7 @@ terminal regardless of render cost.
 """
 
 import curses
+import re
 import time
 from typing import List, Optional
 
@@ -31,14 +32,21 @@ ENTER_KEYS = (10, 13, curses.KEY_ENTER)
 KEY_ESC = 27
 MAX_KEYS_PER_FRAME = 16
 
-# Some terminals send an arrow key in the form that curses does not expect, and
-# curses then hands over its bytes: ESC, "[" or "O", and one of these letters
-RAW_ARROW_STARTS = ([KEY_ESC, ord("[")], [KEY_ESC, ord("O")])
-RAW_ARROWS = {
-    ord("A"): curses.KEY_UP,
-    ord("B"): curses.KEY_DOWN,
-    ord("C"): curses.KEY_RIGHT,
-    ord("D"): curses.KEY_LEFT,
+# A key that the terminal's description does not name comes from curses byte by
+# byte: ESC, "[" or "O", parameters, and one last character
+RAW_KEY = re.compile(r"\x1b([\[O][ -?]*[@-~]?)")
+RAW_KEY_START = re.compile(r"\x1b([\[O][ -?]*)?\Z")
+# These count as the key they are. Any other does nothing.
+RAW_KEYS = {
+    "[A": curses.KEY_UP,
+    "OA": curses.KEY_UP,
+    "[B": curses.KEY_DOWN,
+    "OB": curses.KEY_DOWN,
+    "[C": curses.KEY_RIGHT,
+    "OC": curses.KEY_RIGHT,
+    "[D": curses.KEY_LEFT,
+    "OD": curses.KEY_LEFT,
+    "OM": curses.KEY_ENTER,  # on the number pad
 }
 
 
@@ -82,19 +90,22 @@ class GameUI:
 
     def _read_keys(self) -> List[int]:
         """Drain all pending input for this frame."""
-        keys: List[int] = []
+        keys = ""
         # Past the limit, finish a sequence that has started
-        while len(keys) < MAX_KEYS_PER_FRAME or KEY_ESC in keys[-2:]:
+        while len(keys) < MAX_KEYS_PER_FRAME or RAW_KEY_START.search(keys):
             key = self.stdscr.getch()
             if key == -1:
                 break
             if key == curses.KEY_RESIZE:
                 self.renderer.resize()
                 continue
-            keys.append(key)
-            if key in RAW_ARROWS and keys[-3:-1] in RAW_ARROW_STARTS:
-                keys[-3:] = [RAW_ARROWS[key]]
-        return keys
+            keys += chr(key)
+        return [ord(key) for key in RAW_KEY.sub(self._raw_key, keys)]
+
+    @staticmethod
+    def _raw_key(sequence: "re.Match[str]") -> str:
+        name = sequence[1]
+        return chr(RAW_KEYS[name]) if name in RAW_KEYS else ""
 
     @staticmethod
     def _is(key: int, *chars: str) -> bool:

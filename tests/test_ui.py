@@ -177,16 +177,68 @@ def test_raw_arrow_keys_are_arrow_keys(ui, start):
     ]
 
 
-def test_a_burst_of_keys_does_not_split_a_raw_arrow_key(ui):
+@pytest.mark.parametrize(
+    ("text", "keys"), [("\x1b[A", [curses.KEY_UP]), ("\x1b[15;2~", [])]
+)
+def test_a_burst_of_keys_does_not_split_a_raw_key(ui, text, keys):
     limit = ui_module.MAX_KEYS_PER_FRAME
-    ui.stdscr.type("s" * (limit - 1) + "\x1b[A")
-    assert ui._read_keys() == [ord("s")] * (limit - 1) + [curses.KEY_UP]
+    ui.stdscr.type("s" * (limit - 1) + text + "a")
+    assert ui._read_keys() == [ord("s")] * (limit - 1) + keys
+    assert ui._read_keys() == [ord("a")]
 
 
-@pytest.mark.parametrize("text", ["\x1b", "\x1bA", "[A", "OA", "\x1b[Z"])
-def test_other_keys_are_not_taken_for_raw_arrow_keys(ui, text):
+@pytest.mark.parametrize("text", ["\x1b", "\x1bA", "[A", "OA", "\x1b\n"])
+def test_other_keys_are_not_taken_for_raw_keys(ui, text):
     ui.stdscr.type(text)
     assert ui._read_keys() == [ord(char) for char in text]
+
+
+UNKNOWN_KEYS = {
+    "Shift+Left": "\x1b[1;2D",
+    "Ctrl+Right": "\x1b[1;5C",
+    "Shift+Delete": "\x1b[3;2~",
+    "Home": "\x1b[H",
+    "number pad 4": "\x1bOt",
+    "mouse click": "\x1b[<0;10;5M",
+    "answer of the terminal": "\x1b[?2026;2$y",
+}
+
+
+@pytest.mark.parametrize("text", [*UNKNOWN_KEYS.values(), "\x1b[1;", "\x1bO"])
+def test_a_key_that_curses_does_not_know_does_nothing(ui, text):
+    ui.stdscr.type("a" + text)
+    assert ui._read_keys() == [ord("a")]
+    ui.stdscr.type(text + "\n")
+    assert ui._read_keys() == [ord("\n")]
+
+
+def test_a_new_terminal_size_is_not_a_key(ui):
+    sizes = []
+    ui.renderer.resize = lambda: sizes.append("new")
+    ui.stdscr.type("a\x1b[")
+    ui.stdscr.typed.append(curses.KEY_RESIZE)
+    ui.stdscr.type("Bs")
+    assert ui._read_keys() == [ord("a"), curses.KEY_DOWN, ord("s")]
+    assert sizes == ["new"]
+
+
+@pytest.mark.parametrize("text", UNKNOWN_KEYS.values(), ids=UNKNOWN_KEYS)
+def test_an_unknown_key_does_not_discard_a_high_score(ui, text):
+    start_game(ui).score = 500
+    ui._begin_initials()
+    ui.stdscr.type("hn" + text + "k")
+    ui._step(ui._read_keys(), FRAME)
+    assert ui.state == STATE_ENTER_INITIALS
+    assert ui.initials == ["H", "N", "K"]
+
+
+def test_enter_on_the_number_pad_saves_a_high_score(ui):
+    start_game(ui).score = 500
+    ui._begin_initials()
+    ui.stdscr.type("hnk\x1bOM")
+    ui._step(ui._read_keys(), FRAME)
+    assert ui.state == STATE_HIGH_SCORES
+    assert [e["initials"] for e in ui.scores.get(MODE_MODERN)] == ["HNK"]
 
 
 def test_a_raw_arrow_key_does_not_discard_a_high_score(ui):
