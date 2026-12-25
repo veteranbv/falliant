@@ -402,7 +402,7 @@ class GameUI:
             self.renderer.draw_game(self.game, self.game_over_qualifies)
         elif self.state == STATE_HIGH_SCORES:
             self.renderer.draw_high_scores(
-                self.scores.get(self.scores_mode), self.scores_mode
+                self.scores.get(self.scores_mode), self.scores_mode, self.scores.save_error
             )
         elif self.state == STATE_CONFIRM_QUIT:
             self.renderer.draw_confirm_quit(self.confirm_quit_yes)

@@ -65,6 +65,8 @@ Each mode keeps its own top-10 leaderboard with three-letter initials, saved per
 - macOS: `~/Library/Application Support/falliant/high_scores.json`
 - Windows: `%APPDATA%\falliant\high_scores.json`
 
+If the game cannot write that file, the high score screen says why.
+
 ## Requirements
 
 - Python 3.9+

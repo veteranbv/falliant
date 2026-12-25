@@ -40,6 +40,7 @@ class HighScores:
         self.path = path or default_scores_path()
         self.scores: Dict[str, List[dict]] = {MODE_CLASSIC: [], MODE_MODERN: []}
         self._unreadable = False
+        self.save_error = ""  # why the last save failed
         self._load()
 
     def _load(self):
@@ -168,8 +169,10 @@ class HighScores:
                 os.replace(path, path + ".bak")
                 self._unreadable = False
             os.replace(tmp_path, path)
-        except OSError:
+            self.save_error = ""
+        except OSError as error:
             # scores are a nicety; never crash the game over disk issues
+            self.save_error = error.strerror or str(error)
             if tmp_path is not None:
                 try:
                     os.unlink(tmp_path)
