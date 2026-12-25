@@ -22,6 +22,7 @@ The NES experience, faithfully recreated:
 - Biased re-roll randomizer (droughts and floods included, as nature intended)
 - No wall kicks, two-state S/Z/I rotation
 - Pieces lock on the gravity tick, no hold, no hard drop
+- Soft drop needs a new press for each piece
 - One next-piece preview
 - NES scoring: 40 / 100 / 300 / 1200 x (level + 1)
 - Authentic NES speed curve, including the level 29 kill screen

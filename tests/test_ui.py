@@ -13,6 +13,7 @@ import falliant.ui as ui_module
 from falliant.constants import (
     BOARD_HEIGHT,
     GAME_OVER_HOLD,
+    LINE_CLEAR_DURATION,
     MODE_CLASSIC,
     MODE_MODERN,
 )
@@ -363,6 +364,74 @@ def test_a_held_space_bar_drops_one_piece(ui, monkeypatch):
     clock[0] += 0.2
     ui._step([ord(" ")], FRAME)
     assert game.current is not second
+
+
+def hold_down(ui, clock, seconds, repeat):
+    """Send Down every `repeat` seconds, as a terminal does for a held key."""
+    for _ in range(round(seconds / repeat)):
+        clock[0] += repeat
+        ui._step([curses.KEY_DOWN], 0)
+
+
+@pytest.mark.parametrize("repeat", [0.015, 0.033, 0.092])  # 0.092: Linux console
+def test_classic_needs_a_new_press_of_down_for_each_piece(ui, monkeypatch, repeat):
+    clock = [100.0]
+    monkeypatch.setattr(ui_module.time, "monotonic", lambda: clock[0])
+    ui.mode = MODE_CLASSIC
+    ui._start_game()
+    game = ui.game
+    first = game.current
+    while game.current is first:
+        hold_down(ui, clock, repeat, repeat)
+    second = game.current
+    top = second.y
+    hold_down(ui, clock, 2, repeat)
+    assert (game.current, second.y) == (second, top)
+
+    clock[0] += 0.13  # let go, and press again
+    ui._step([curses.KEY_DOWN], 0)
+    assert second.y == top + 1
+
+
+def test_down_pressed_before_a_classic_piece_appears_does_not_drop_it(ui, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ui_module.time, "monotonic", lambda: clock[0])
+    ui.mode = MODE_CLASSIC
+    ui._start_game()
+    game = ui.game
+    game.current = None  # a line is being cleared, so the next piece has to wait
+    game.clearing_lines = [BOARD_HEIGHT - 1]
+    game.clear_timer = LINE_CLEAR_DURATION
+    hold_down(ui, clock, 0.3, 0.03)
+    ui._step([], LINE_CLEAR_DURATION)
+    top = game.current.y
+    hold_down(ui, clock, 0.3, 0.03)
+    assert game.current.y == top
+
+    clock[0] += 0.13
+    ui._step([curses.KEY_DOWN], 0)
+    assert game.current.y == top + 1
+
+
+def test_the_first_down_of_a_classic_game_counts(ui, monkeypatch):
+    # Some platforms start the monotonic clock near zero for each process.
+    monkeypatch.setattr(ui_module.time, "monotonic", lambda: 0.01)
+    ui.mode = MODE_CLASSIC
+    ui._start_game()
+    top = ui.game.current.y
+    ui._step([curses.KEY_DOWN], 0)
+    assert ui.game.current.y == top + 1
+
+
+def test_a_held_down_key_goes_on_with_the_next_modern_piece(ui, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ui_module.time, "monotonic", lambda: clock[0])
+    game = start_game(ui)
+    hold_down(ui, clock, 1, 0.03)
+    ui._step([ord(" ")], 0)
+    top = game.current.y
+    hold_down(ui, clock, 0.09, 0.03)
+    assert game.current.y == top + 3
 
 
 def test_quitting_saves_a_high_score_under_the_mode_of_the_game(ui):

@@ -208,13 +208,77 @@ def test_classic_has_no_wall_kicks():
     assert game.current.x == -1
 
 
-def test_classic_szi_toggle_between_two_states():
+# Where the NES puts a new S, Z or I, and the same piece turned, as (column,
+# row). Row 0 is the top one, and a turned piece sticks out above it.
+NES_TURNS = {
+    PIECE_S: ({(5, 0), (6, 0), (4, 1), (5, 1)}, {(5, -1), (5, 0), (6, 0), (6, 1)}),
+    PIECE_Z: ({(4, 0), (5, 0), (5, 1), (6, 1)}, {(6, -1), (5, 0), (6, 0), (5, 1)}),
+    PIECE_I: ({(3, 0), (4, 0), (5, 0), (6, 0)}, {(5, -2), (5, -1), (5, 0), (5, 1)}),
+}
+
+
+@pytest.mark.parametrize("clockwise", [True, False])
+@pytest.mark.parametrize("kind", NES_TURNS)
+def test_classic_szi_turn_between_two_states_like_on_the_nes(kind, clockwise):
     game = make_game(MODE_CLASSIC)
-    set_piece(game, PIECE_S, 0, x=4, y=5)
+    game._spawn(kind)
+    lying, upright = NES_TURNS[kind]
+    assert set(game.current.cells()) == lying
+    assert game.rotate(clockwise)
+    assert set(game.current.cells()) == upright
+    assert game.rotate(clockwise)
+    assert set(game.current.cells()) == lying
+
+
+@pytest.mark.parametrize(
+    ("kind", "columns"),
+    [(PIECE_O, {4, 5}), (PIECE_T, {4, 5, 6}), (PIECE_J, {4, 5, 6}), (PIECE_L, {4, 5, 6})],
+)
+def test_classic_pieces_start_in_the_columns_of_the_nes(kind, columns):
+    game = make_game(MODE_CLASSIC)
+    game._spawn(kind)
+    assert {x for x, _ in game.current.cells()} == columns
+    assert {y for _, y in game.current.cells()} == {0, 1}
+
+
+@pytest.mark.parametrize(
+    ("kind", "rows_below"), [(PIECE_S, 0), (PIECE_Z, 0), (PIECE_I, 1)]
+)
+def test_classic_turns_a_piece_that_has_landed(kind, rows_below):
+    # An S or Z that lies on the stack can still be turned. An I needs one row.
+    game = make_game(MODE_CLASSIC)
+    game._spawn(kind)
+    while max(y for _, y in game.current.cells()) < BOARD_HEIGHT - 1 - rows_below:
+        assert game.soft_drop()
+    if rows_below:
+        assert game.rotate()
+        assert game.rotate()
+        assert game.soft_drop()
+        assert not game.rotate()
+    else:
+        assert game.rotate()
+
+
+def test_classic_piece_can_lock_above_the_top():
+    game = make_game(MODE_CLASSIC)
+    for y in range(2, BOARD_HEIGHT):
+        game.board[y][9] = PIECE_Z + 1
+    game._spawn(PIECE_I)
     assert game.rotate()
-    assert game.current.rotation == 1
-    assert game.rotate()
-    assert game.current.rotation == 0
+    while game.move_right():
+        pass
+    assert not game.soft_drop()  # against the stack: locks in classic
+    column = [row[9] for row in game.board]
+    assert column == [PIECE_I + 1] * 2 + [PIECE_Z + 1] * (BOARD_HEIGHT - 2)
+    assert not game.game_over
+
+
+def test_only_a_classic_piece_can_stick_out_at_the_top():
+    upright = Piece(PIECE_I, 1, x=3, y=-2)
+    assert not make_game(MODE_CLASSIC)._collides(upright)
+    assert make_game(MODE_MODERN)._collides(upright)
+    in_the_wall = Piece(PIECE_I, 1, x=8, y=-4)
+    assert make_game(MODE_CLASSIC)._collides(in_the_wall)
 
 
 # ----------------------------------------------------------------------
