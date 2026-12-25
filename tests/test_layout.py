@@ -5,7 +5,19 @@ from types import SimpleNamespace
 import pytest
 
 from falliant import renderer
-from falliant.constants import BOARD_HEIGHT, BOARD_WIDTH, MODE_CLASSIC, MODE_MODERN
+from falliant.constants import (
+    BOARD_HEIGHT,
+    BOARD_WIDTH,
+    MODE_CLASSIC,
+    MODE_MODERN,
+    PIECE_I,
+    PIECE_J,
+    PIECE_L,
+    PIECE_O,
+    PIECE_S,
+    PIECE_T,
+    PIECE_Z,
+)
 from falliant.game import GameState
 from falliant.renderer import MIN_HEIGHT, MIN_WIDTH, GameRenderer, attract_strip_layout
 from falliant.scores import MAX_SCORES
@@ -119,3 +131,31 @@ def test_menu_piece_strip_fits_the_minimum_terminal():
         "Commit b4344de narrowed a 7*9 strip (63 columns) because it "
         "did not fit a 60-column terminal."
     )
+
+
+def _next_preview_rows(rows):
+    next_y = next(y for y, row in enumerate(rows) if "Next" in row)
+    next_x = rows[next_y].index("Next") + 1
+    return [rows[next_y + 1][next_x : next_x + 8], rows[next_y + 2][next_x : next_x + 8]]
+
+
+@pytest.mark.parametrize(
+    ("kind", "classic_rows", "modern_rows"),
+    [
+        (PIECE_T, ["[][][]  ", "  []    "], ["  []    ", "[][][]  "]),
+        (PIECE_J, ["[][][]  ", "    []  "], ["[]      ", "[][][]  "]),
+        (PIECE_L, ["[][][]  ", "[]      "], ["    []  ", "[][][]  "]),
+        (PIECE_I, ["[][][][]", "        "], ["        ", "[][][][]"]),
+        (PIECE_O, ["[][]    ", "[][]    "], ["[][]    ", "[][]    "]),
+        (PIECE_S, ["  [][]  ", "[][]    "], ["  [][]  ", "[][]    "]),
+        (PIECE_Z, ["[][]    ", "  [][]  "], ["[][]    ", "  [][]  "]),
+    ],
+)
+def test_next_preview_matches_mode_spawn_orientation(draw, kind, classic_rows, modern_rows):
+    classic = GameState(MODE_CLASSIC)
+    classic.next_queue = [kind]
+    assert _next_preview_rows(draw(classic)) == classic_rows
+
+    modern = GameState(MODE_MODERN)
+    modern.next_queue = [kind]
+    assert _next_preview_rows(draw(modern)) == modern_rows

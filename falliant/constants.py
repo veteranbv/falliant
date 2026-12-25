@@ -94,15 +94,16 @@ PIECE_CELLS = (
 )
 
 # Classic: the (state, x, y) of a new piece, by kind. The NES starts each one
-# with its center in the column right of the middle. S, Z and I turn between the
-# states 2 and 1, where one cell stays in place, so an S or Z that lies on the
-# stack can still turn: it reaches up, not down.
+# with its center in the column right of the middle, and T, J and L with their
+# flat side up. S, Z and I turn between states 2 and 1, where one cell stays
+# in place, so an S or Z that lies on the stack can still turn: it reaches up,
+# not down.
 CLASSIC_SPAWN = (
     (2, 3, -2),  # I
     (0, 4, 0),  # O
-    (0, 4, 0),  # T
-    (0, 4, 0),  # J
-    (0, 4, 0),  # L
+    (2, 4, -1),  # T
+    (2, 4, -1),  # J
+    (2, 4, -1),  # L
     (2, 4, -1),  # S
     (2, 4, -1),  # Z
 )
