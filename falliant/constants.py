@@ -151,7 +151,11 @@ TSPIN_MINI_SCORES = {0: 100, 1: 200, 2: 400}
 BACK_TO_BACK_NUMERATOR = 3  # back-to-back bonus is x1.5, kept as integer math
 BACK_TO_BACK_DENOMINATOR = 2
 COMBO_SCORE = 50  # x combo count x level
-PERFECT_CLEAR_SCORE = 800  # x level
+
+# Perfect clear bonus by lines cleared (modern only), also x level. Four lines
+# that also get the back-to-back bonus have a score of their own.
+PERFECT_CLEAR_SCORES = {1: 800, 2: 1200, 3: 1800, 4: 2000}
+PERFECT_CLEAR_BACK_TO_BACK_SCORE = 3200
 
 SOFT_DROP_SCORE = 1  # per cell
 HARD_DROP_SCORE = 2  # per cell, modern only
