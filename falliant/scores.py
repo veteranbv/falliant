@@ -22,11 +22,37 @@ MAX_SCORES = 10
 
 
 @contextmanager
+def _open_score_lock(lock_path: str):
+    if os.name == "nt":
+        with open(lock_path, "a+b") as lock:
+            yield lock
+        return
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_APPEND, 0o666)
+    except PermissionError:
+        # An elevated run can leave a root-owned lock file behind. POSIX flock
+        # works on a read-only descriptor without replacing the lock inode.
+        fd = os.open(lock_path, os.O_RDONLY)
+        mode = "rb"
+    else:
+        mode = "a+b"
+        try:
+            if hasattr(os, "geteuid") and os.geteuid() == 0:
+                dir_stat = os.stat(os.path.dirname(lock_path) or ".")
+                if dir_stat.st_uid != 0:
+                    os.fchown(fd, dir_stat.st_uid, dir_stat.st_gid)
+        except OSError:
+            pass
+    with os.fdopen(fd, mode) as lock:
+        yield lock
+
+
+@contextmanager
 def _score_lock(path):
     # Keep the sibling in place. Replacing or removing it would let new
     # writers bypass waiters that already opened the old file.
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".lock", "a+b") as lock:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with _open_score_lock(path + ".lock") as lock:
         if os.name == "nt":
             import msvcrt
 

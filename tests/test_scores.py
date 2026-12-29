@@ -305,6 +305,53 @@ def test_direct_save_merges_another_games_score(tmp_path):
     assert make_scores(tmp_path).best(MODE_MODERN) == 200
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX read-only flock fallback")
+def test_readonly_lock_file_allows_save_and_preserves_inode(tmp_path):
+    scores_path = tmp_path / "scores.json"
+    lock_path = tmp_path / "scores.json.lock"
+    lock_path.write_bytes(b"")
+    lock_path.chmod(0o444)
+    inode_before = lock_path.stat().st_ino
+    try:
+        scores = HighScores(path=str(scores_path))
+        scores.add(MODE_MODERN, "ONE", 300, 1, 3)
+        assert not scores.save_error
+        assert lock_path.stat().st_ino == inode_before
+        assert HighScores(path=str(scores_path)).best(MODE_MODERN) == 300
+    finally:
+        lock_path.chmod(0o644)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX fchown ownership handoff")
+def test_elevated_lock_creation_transfers_ownership_to_dir_owner(tmp_path, monkeypatch):
+    scores_path = tmp_path / "scores.json"
+    fchown_calls = []
+    real_stat = os.stat
+
+    real_dir_stat = real_stat(tmp_path)
+
+    class FakeDirStat:
+        st_mode = real_dir_stat.st_mode
+        st_uid = 1000
+        st_gid = 1000
+
+    def fake_stat(p, *args, **kwargs):
+        if os.path.abspath(str(p)) == os.path.abspath(str(tmp_path)):
+            return FakeDirStat()
+        return real_stat(p, *args, **kwargs)
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "stat", fake_stat)
+    monkeypatch.setattr(
+        os, "fchown", lambda fd, uid, gid: fchown_calls.append((uid, gid))
+    )
+
+    scores = HighScores(path=str(scores_path))
+    scores.add(MODE_MODERN, "ROOT", 400, 1, 4)
+    assert not scores.save_error
+    assert fchown_calls == [(1000, 1000)]
+
+
 def test_two_running_games_keep_each_others_scores(tmp_path):
     first, second = make_scores(tmp_path), make_scores(tmp_path)
     second.add(MODE_MODERN, "TWO", 900, 2, 12)
