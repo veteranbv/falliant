@@ -6,17 +6,44 @@ leaderboard, regardless of the working directory the game started from.
 Each mode keeps its own top-10 list.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import shutil
 import sys
 import tempfile
 import time
-from typing import Dict, List, Optional, Tuple
+from contextlib import contextmanager
 
 from .constants import MODE_CLASSIC, MODE_MODERN
 
 MAX_SCORES = 10
+
+
+@contextmanager
+def _score_lock(path):
+    # Keep the sibling in place. Replacing or removing it would let new
+    # writers bypass waiters that already opened the old file.
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def default_scores_path() -> str:
@@ -36,9 +63,9 @@ def default_scores_path() -> str:
 class HighScores:
     """Loads, ranks, and saves per-mode high score lists."""
 
-    def __init__(self, path: Optional[str] = None):
+    def __init__(self, path: str | None = None):
         self.path = path or default_scores_path()
-        self.scores: Dict[str, List[dict]] = {MODE_CLASSIC: [], MODE_MODERN: []}
+        self.scores: dict[str, list[dict]] = {MODE_CLASSIC: [], MODE_MODERN: []}
         self._unreadable = False
         self.save_error = ""  # why the last save failed
         self._load()
@@ -87,7 +114,7 @@ class HighScores:
         return isinstance(value, int) and not isinstance(value, bool)
 
     @classmethod
-    def _clean_entry(cls, entry) -> Optional[dict]:
+    def _clean_entry(cls, entry) -> dict | None:
         """Return a well-typed copy of one entry, or None if it has no score."""
         if not isinstance(entry, dict) or not cls._is_int(entry.get("score")):
             return None
@@ -108,7 +135,7 @@ class HighScores:
         }
 
     @classmethod
-    def _sanitize(cls, entries: list) -> Tuple[List[dict], bool]:
+    def _sanitize(cls, entries: list) -> tuple[list[dict], bool]:
         """Return the valid top entries and whether any stored value was lost.
 
         A value counts as lost when its entry is dropped or when a field the
@@ -128,7 +155,7 @@ class HighScores:
         return cls._top(valid), lost
 
     @staticmethod
-    def _top(entries: List[dict]) -> List[dict]:
+    def _top(entries: list[dict]) -> list[dict]:
         return sorted(entries, key=lambda e: e["score"], reverse=True)[:MAX_SCORES]
 
     def _reload(self):
@@ -148,15 +175,32 @@ class HighScores:
                     saved.append(entry)
             self.scores[mode] = self._top(saved)
 
-    def save(self):
+    def save(self, *, addition: tuple[str, dict] | None = None):
+        """Merge disk scores before inserting a new result, even on a tie."""
+        path = os.path.realpath(self.path)
+        try:
+            with _score_lock(path):
+                self._reload()
+                if addition is not None:
+                    self._insert(*addition)
+                    addition = None
+                self._write(path)
+        except OSError as error:
+            # A failed lock must leave the score available for the next save.
+            if addition is not None:
+                self._insert(*addition)
+            self.save_error = error.strerror or str(error)
+
+    def _insert(self, mode, entry):
+        self.scores[mode] = self._top(self.scores[mode] + [entry])
+
+    def _write(self, path):
         # Write a temp file beside the target and swap it in, so a crash or a
         # full disk mid-write leaves the previous scores intact. If the path is
         # a link, swap the file it points to and leave the link alone.
-        path = os.path.realpath(self.path)
         directory = os.path.dirname(path)
         tmp_path = None
         try:
-            os.makedirs(directory, exist_ok=True)
             fd, tmp_path = tempfile.mkstemp(
                 dir=directory, prefix=".high_scores-", suffix=".tmp"
             )
@@ -169,20 +213,19 @@ class HighScores:
                 os.replace(path, path + ".bak")
                 self._unreadable = False
             os.replace(tmp_path, path)
+            tmp_path = None
             self.save_error = ""
-        except OSError as error:
-            # scores are a nicety; never crash the game over disk issues
-            self.save_error = error.strerror or str(error)
+        finally:
             if tmp_path is not None:
                 try:
                     os.unlink(tmp_path)
                 except OSError:
                     pass
 
-    def get(self, mode: str) -> List[dict]:
+    def get(self, mode: str) -> list[dict]:
         return self.scores[mode]
 
-    def best(self, mode: str) -> Optional[int]:
+    def best(self, mode: str) -> int | None:
         entries = self.scores[mode]
         return entries[0]["score"] if entries else None
 
@@ -193,7 +236,6 @@ class HighScores:
         return len(entries) < MAX_SCORES or score > entries[-1]["score"]
 
     def add(self, mode: str, initials: str, score: int, level: int, lines: int):
-        self._reload()
         entry = {
             "initials": initials,
             "score": score,
@@ -201,5 +243,4 @@ class HighScores:
             "lines": lines,
             "date": time.strftime("%Y-%m-%d"),
         }
-        self.scores[mode] = self._top(self.scores[mode] + [entry])
-        self.save()
+        self.save(addition=(mode, entry))

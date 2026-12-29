@@ -3,6 +3,7 @@ Tests for high score persistence.
 """
 
 import json
+import multiprocessing
 import os
 
 import pytest
@@ -55,7 +56,13 @@ def test_modes_keep_separate_leaderboards(tmp_path):
 def test_legacy_single_list_migrates_to_classic(tmp_path):
     path = tmp_path / "scores.json"
     legacy = [
-        {"initials": "OLD", "score": 4300, "level": 4, "lines": 31, "date": "2025-01-01"},
+        {
+            "initials": "OLD",
+            "score": 4300,
+            "level": 4,
+            "lines": 31,
+            "date": "2025-01-01",
+        },
         {"initials": "ODR", "score": 100, "level": 1, "lines": 2, "date": "2025-01-02"},
     ]
     path.write_text(json.dumps(legacy), encoding="utf-8")
@@ -126,10 +133,13 @@ def test_wrong_typed_fields_are_repaired(tmp_path):
     ]
     for entry in entries:
         # the shapes renderer.draw_high_scores formats
-        assert f"{entry['score']:>8}{entry['level']:>5}{entry['lines']:>5}"
+        rendered = f"{entry['score']:>8}{entry['level']:>5}{entry['lines']:>5}"
+        assert len(rendered) == 18
         assert isinstance(entry["initials"] + entry["date"], str)
     # the repaired values replace what the file held, so it is kept aside
-    assert json.loads((tmp_path / "scores.json.bak").read_text(encoding="utf-8")) == data
+    assert (
+        json.loads((tmp_path / "scores.json.bak").read_text(encoding="utf-8")) == data
+    )
 
 
 def test_entries_missing_optional_fields_load_without_a_backup(tmp_path):
@@ -147,7 +157,13 @@ def test_entries_without_a_usable_score_are_dropped_and_backed_up(tmp_path):
     path = tmp_path / "scores.json"
     data = {
         MODE_CLASSIC: [
-            {"initials": "AAA", "score": 100, "level": 1, "lines": 2, "date": "2026-01-01"},
+            {
+                "initials": "AAA",
+                "score": 100,
+                "level": 1,
+                "lines": 2,
+                "date": "2026-01-01",
+            },
             {"initials": "BBB", "score": "900"},
             {"initials": "CCC", "score": True},
             {"initials": "DDD", "score": -5},
@@ -159,7 +175,9 @@ def test_entries_without_a_usable_score_are_dropped_and_backed_up(tmp_path):
     scores = HighScores(path=str(path))
     assert [e["initials"] for e in scores.get(MODE_CLASSIC)] == ["AAA"]
     assert scores.get(MODE_MODERN) == []
-    assert json.loads((tmp_path / "scores.json.bak").read_text(encoding="utf-8")) == data
+    assert (
+        json.loads((tmp_path / "scores.json.bak").read_text(encoding="utf-8")) == data
+    )
 
 
 def test_clean_file_gets_no_backup(tmp_path):
@@ -181,7 +199,10 @@ def test_failed_save_keeps_the_previous_file(tmp_path, monkeypatch):
     scores.add(MODE_MODERN, "NEW", 9000, 5, 40)  # must not raise
     assert scores.save_error == "disk full"
     assert (tmp_path / "scores.json").read_bytes() == before
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["scores.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "scores.json",
+        "scores.json.lock",
+    ]
 
 
 def test_a_failed_save_leaves_its_reason_until_one_works(tmp_path):
@@ -205,7 +226,83 @@ def test_save_leaves_no_temp_files(tmp_path):
     scores = make_scores(tmp_path)
     for i in range(3):
         scores.add(MODE_CLASSIC, "AAA", 100 + i, 1, 1)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["scores.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "scores.json",
+        "scores.json.lock",
+    ]
+
+
+def _second_writer(path, ready):
+    scores = HighScores(path)
+    ready.set()
+    scores.add(MODE_MODERN, "TWO", 200, 1, 2)
+    assert not scores.save_error
+
+
+def test_overlapping_adds_preserve_both_scores(tmp_path, monkeypatch):
+    first = make_scores(tmp_path)
+    ctx = multiprocessing.get_context("spawn")
+    ready = ctx.Event()
+    second = ctx.Process(target=_second_writer, args=(first.path, ready))
+    replace = os.replace
+    blocked = False
+
+    def paused_replace(src, dst):
+        # Let the other game try to commit while the first still has stale JSON.
+        nonlocal blocked
+        second.start()
+        assert ready.wait(10)
+        second.join(0.5)
+        blocked = second.is_alive()
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", paused_replace)
+    try:
+        first.add(MODE_MODERN, "ONE", 100, 1, 1)
+        assert not first.save_error
+        second.join(10)
+        assert second.exitcode == 0
+    finally:
+        if second.is_alive():
+            second.terminate()
+            second.join(5)
+
+    saved = make_scores(tmp_path).get(MODE_MODERN)
+    assert [e["score"] for e in saved] == [200, 100]
+    assert blocked
+
+
+def test_save_exception_releases_lock(tmp_path, monkeypatch):
+    scores = make_scores(tmp_path)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("unexpected write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("falliant.scores.json.dump", fail)
+        with pytest.raises(RuntimeError, match="unexpected write failure"):
+            scores.add(MODE_MODERN, "ONE", 100, 1, 1)
+
+    # Probe without waiting so a leaked lock fails instead of hanging pytest.
+    with (tmp_path / "scores.json.lock").open("r+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def test_direct_save_merges_another_games_score(tmp_path):
+    stale = make_scores(tmp_path)
+    make_scores(tmp_path).add(MODE_MODERN, "TWO", 200, 1, 2)
+    stale.save()
+    assert not stale.save_error
+    assert make_scores(tmp_path).best(MODE_MODERN) == 200
 
 
 def test_two_running_games_keep_each_others_scores(tmp_path):
@@ -285,7 +382,10 @@ def test_an_unreadable_file_that_cannot_be_moved_stays(unreadable, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr("falliant.scores.os.replace", fail)
         scores.add(MODE_MODERN, "NEW", 100, 1, 1)
-    assert [entry.name for entry in unreadable.parent.iterdir()] == ["scores.json"]
+    assert sorted(p.name for p in unreadable.parent.iterdir()) == [
+        "scores.json",
+        "scores.json.lock",
+    ]
     unreadable.chmod(0o600)
     assert HighScores(path=str(unreadable)).best(MODE_MODERN) == 9000
 
